@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from orqen_core.db import DbRole
 from scripts import seed
+from scripts.catalog import CATALOG
 from tests.conftest import RIVAL
 
 pytestmark = pytest.mark.integration
@@ -134,12 +135,15 @@ async def test_a_contestant_sees_published_problems_of_their_tenant_only(
     conn: AsyncConnection,
 ) -> None:
     await act(conn, DbRole.CONTESTANT, CONTESTANT)
-    assert await scalar(conn, "SELECT array_agg(id) FROM authoring.problems") == [PROBLEM]
+    seen = await scalar(conn, "SELECT array_agg(id) FROM authoring.problems")
+    assert sorted(seen) == sorted(seed.sid("problem", seed.TENANT, p.slug) for p in CATALOG)
+    assert seed.sid("problem", RIVAL, seed.PROBLEM_SLUG) not in seen
 
 
 async def test_a_contestant_sees_sample_tests_only(conn: AsyncConnection) -> None:
     await act(conn, DbRole.CONTESTANT, CONTESTANT)
-    assert await scalar(conn, "SELECT count(*) FROM authoring.test_cases") == 3
+    samples = sum(c.sample for p in CATALOG for c in p.cases)
+    assert await scalar(conn, "SELECT count(*) FROM authoring.test_cases") == samples
     assert await scalar(conn, "SELECT bool_and(is_sample) FROM authoring.test_cases")
 
 
@@ -224,8 +228,11 @@ async def test_hidden_test_outputs_stay_hidden(conn: AsyncConnection) -> None:
 async def test_a_problem_in_an_upcoming_contest_is_hidden(conn: AsyncConnection) -> None:
     await contest(conn, "1 hour", "3 hours")
     await act(conn, DbRole.CONTESTANT, CONTESTANT)
-    assert await scalar(conn, "SELECT count(*) FROM authoring.problems") == 0
-    assert await scalar(conn, "SELECT count(*) FROM authoring.test_cases") == 0
+    hidden = "SELECT count(*) FROM {} WHERE {} = :p"
+    assert await scalar(conn, hidden.format("authoring.problems", "id"), p=PROBLEM) == 0
+    assert await scalar(conn, hidden.format("authoring.test_cases", "problem_id"), p=PROBLEM) == 0
+    # Problems outside the contest stay listed.
+    assert await scalar(conn, "SELECT count(*) FROM authoring.problems") == len(CATALOG) - 1
     assert await scalar(conn, "SELECT count(*) FROM competition.contest_problems") == 0
 
 
@@ -234,7 +241,9 @@ async def test_during_a_contest_its_problems_take_contest_submits_only(
 ) -> None:
     running = await contest(conn, "-1 hour", "1 hour")
     await act(conn, DbRole.CONTESTANT, CONTESTANT)
-    assert await scalar(conn, "SELECT count(*) FROM authoring.problems") == 1
+    assert (
+        await scalar(conn, "SELECT count(*) FROM authoring.problems WHERE id = :p", p=PROBLEM) == 1
+    )
     await fails(
         conn,
         "INSERT INTO judging.submissions (tenant_id, user_id, problem_id, kind, mode, payload)"
@@ -275,9 +284,10 @@ async def test_a_new_problem_belongs_to_its_setter(conn: AsyncConnection) -> Non
     await act(conn, DbRole.SETTER, CONTESTANT)
     draft = await scalar(
         conn,
-        "INSERT INTO authoring.problems (tenant_id, slug, title, statement_md, models_allowed,"
-        " time_limit_ms, mem_limit_mb, token_budget_per_test, max_steps, created_by)"
-        " VALUES (:t, 'draft-one', 'Draft', '', '{claude-haiku-4-5}', 1000, 64, 100, 1, :u)"
+        "INSERT INTO authoring.problems (tenant_id, slug, title, statement_md, category,"
+        " models_allowed, time_limit_ms, mem_limit_mb, token_budget_per_test, max_steps,"
+        " created_by) VALUES (:t, 'draft-one', 'Draft', '', 'extraction', '{claude-haiku-4-5}',"
+        " 1000, 64, 100, 1, :u)"
         " RETURNING id",
         t=ORQEN,
         u=CONTESTANT,

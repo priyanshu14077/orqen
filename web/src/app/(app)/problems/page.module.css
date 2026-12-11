@@ -72,9 +72,73 @@
   color: var(--fg);
   transition: color var(--dur-fast);
 }
-.slug {
-  color: var(--fg-mute);
+.level {
   margin-left: 8px;
+  font-size: var(--text-sm);
+}
+.easy {
+  color: var(--verdict-pass);
+}
+.medium {
+  color: var(--verdict-limit);
+}
+.hard {
+  color: var(--verdict-fail);
+}
+.skills {
+  display: block;
+  color: var(--fg-mute);
+  font-size: var(--text-sm);
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 12px var(--gutter-wide);
+  border-bottom: 1px solid var(--line);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  color: var(--fg-dim);
+  text-decoration: none;
+  font-size: var(--text-sm);
+  transition:
+    color var(--dur-fast),
+    border-color var(--dur-fast);
+}
+a.chip:hover {
+  color: var(--fg-bright);
+  border-color: var(--fg-dim);
+}
+.chip[aria-current="true"] {
+  color: var(--bg);
+  background: var(--fg-bright);
+  border-color: var(--fg-bright);
+}
+.chip[aria-current="true"] .count {
+  color: inherit;
+}
+.coming {
+  color: var(--fg-mute);
+  border-style: dashed;
+  cursor: default;
+}
+.count {
+  color: var(--fg-mute);
+  margin-left: 4px;
+}
+.lede {
+  margin: 0;
+  padding: 10px var(--gutter-wide);
+  color: var(--fg-dim);
+  border-bottom: 1px solid var(--line-faint);
 }
 .dim {
   color: var(--fg-dim);

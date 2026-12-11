@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from orqen_core import streams
 from scripts import seed
+from scripts.catalog import CATALOG, MODEL
 
 from ..conftest import ROOT, TestSettings
 
@@ -449,12 +450,42 @@ async def test_the_problem_set_shows_samples_but_never_hidden_tests(
 ) -> None:
     user = await sign_up(stack, seeded, client)
     listed = (await client.get("/v1/problems", headers=user.headers)).json()
-    assert [p["slug"] for p in listed] == [seed.PROBLEM_SLUG]
+    assert sorted(p["slug"] for p in listed) == sorted(p.slug for p in CATALOG)
     problem = (await client.get(f"/v1/problems/{PROBLEM}", headers=user.headers)).json()
     samples = sum(1 for _, _, is_sample in seed.TESTS if is_sample)
     assert [s["ordinal"] for s in problem["samples"]] == list(range(1, samples + 1))
-    assert problem["limits"]["models"] == [seed.MODEL]
+    assert problem["limits"]["models"] == [MODEL]
     assert problem["my_best"] is None
+
+
+async def test_problems_filter_by_category_and_difficulty(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+
+    async def slugs(**params: str) -> list[str]:
+        resp = await client.get("/v1/problems", params=params, headers=user.headers)
+        assert resp.status_code == 200, resp.text
+        return sorted(p["slug"] for p in resp.json())
+
+    assert await slugs(category="safety") == sorted(
+        p.slug for p in CATALOG if p.category == "safety"
+    )
+    assert await slugs(category="safety", difficulty="hard") == ["injection-shield"]
+    assert await slugs(category="code") == []
+    bad = await client.get("/v1/problems", params={"difficulty": "brutal"}, headers=user.headers)
+    assert bad.status_code == 422
+
+
+async def test_categories_count_their_problems_in_order(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    cats = (await client.get("/v1/categories", headers=user.headers)).json()
+    assert [c["slug"] for c in cats][:3] == ["extraction", "classification", "transformation"]
+    counts = {c["slug"]: c["problems"] for c in cats}
+    assert counts["code"] == 0 and counts["extraction"] == 2
+    assert {c["slug"]: c["grading"] for c in cats}["generation"] == "judge"
 
 
 async def test_the_event_stream_replays_then_follows_until_completed(
@@ -506,7 +537,8 @@ async def test_the_public_arena_shows_handles_and_never_emails(
     assert resp.status_code == 200, resp.text
     assert resp.headers["cache-control"] == "public, max-age=30"
     body = resp.json()
-    assert [p["slug"] for p in body["problems"]] == [seed.PROBLEM_SLUG]
+    assert sorted(p["slug"] for p in body["problems"]) == sorted(p.slug for p in CATALOG)
+    assert all(p["category"] and p["difficulty"] for p in body["problems"])
     assert body["ranked_agents"] >= 1
     assert body["leaders"] and body["leaders"][0]["rank"] == 1
     assert "@" not in resp.text

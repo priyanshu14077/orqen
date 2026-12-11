@@ -49,6 +49,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Categories */
+        get: operations["list_categories_v1_categories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/problems": {
         parameters: {
             query?: never;
@@ -232,6 +249,10 @@ export interface components {
             slug: string;
             /** Title */
             title: string;
+            /** Category */
+            category: string;
+            /** Difficulty */
+            difficulty: string;
             /** Kinds */
             kinds: string[];
             /** Time Ms */
@@ -245,6 +266,29 @@ export interface components {
             /** Attempted By */
             attempted_by: number;
         };
+        /** Category */
+        Category: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            grading: components["schemas"]["Grading"];
+            /** Problems */
+            problems: number;
+        };
+        /**
+         * Difficulty
+         * @enum {string}
+         */
+        Difficulty: "easy" | "medium" | "hard";
+        /**
+         * Grading
+         * @description What a category's problems need from the grader (authoring.categories.grading).
+         * @enum {string}
+         */
+        Grading: "deterministic" | "tools" | "judge" | "sandbox";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -294,6 +338,11 @@ export interface components {
             slug: string;
             /** Title */
             title: string;
+            /** Category */
+            category: string;
+            difficulty: components["schemas"]["Difficulty"];
+            /** Skills */
+            skills: string[];
             /** Kinds */
             kinds: string[];
             limits: components["schemas"]["Limits"];
@@ -319,6 +368,11 @@ export interface components {
             slug: string;
             /** Title */
             title: string;
+            /** Category */
+            category: string;
+            difficulty: components["schemas"]["Difficulty"];
+            /** Skills */
+            skills: string[];
             /** Kinds */
             kinds: string[];
             limits: components["schemas"]["Limits"];
@@ -614,9 +668,43 @@ export interface operations {
             };
         };
     };
-    list_problems_v1_problems_get: {
+    list_categories_v1_categories_get: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_problems_v1_problems_get: {
+        parameters: {
+            query?: {
+                category?: string | null;
+                difficulty?: components["schemas"]["Difficulty"] | null;
+            };
             header?: {
                 authorization?: string | null;
             };

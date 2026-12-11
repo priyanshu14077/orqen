@@ -17,7 +17,7 @@ export function Problems({ problems }: { problems: Arena["problems"] }) {
   const cards = problems.map((p, i) => (
     <Link
       key={p.slug}
-      href={`/problems`}
+      href={`/problems?category=${p.category}`}
       className={`${styles.card} ${track ? "" : shared.rise}`}
       data-spot=""
       data-reveal={track ? undefined : ""}
@@ -25,7 +25,9 @@ export function Problems({ problems }: { problems: Arena["problems"] }) {
     >
       <div className={styles.top}>
         <span>{String(i + 1).padStart(2, "0")}</span>
-        <span>{p.kinds.join(" · ") || "prompt"}</span>
+        <span>
+          {p.category} · {p.difficulty}
+        </span>
       </div>
       <h3 className={styles.title}>{p.title}</h3>
       <div className={styles.slug}>{p.slug}</div>

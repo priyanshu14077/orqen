@@ -30,6 +30,8 @@ LEADERS = 10
 class ArenaProblem(BaseModel):
     slug: str
     title: str
+    category: str
+    difficulty: str
     kinds: list[str]
     time_ms: int
     token_budget: int
@@ -64,15 +66,16 @@ async def arena(request: Request, response: Response, tenant_id: Tenant) -> Aren
             await c.execute(
                 text(
                     """
-                    SELECT p.slug, p.title, p.kinds, p.time_limit_ms, p.token_budget_per_test,
-                           p.max_steps,
+                    SELECT p.slug, p.title, p.category, p.difficulty, p.kinds,
+                           p.time_limit_ms, p.token_budget_per_test, p.max_steps,
                            count(b.user_id) FILTER (WHERE b.best_score >= 100 * p.pass_mark)
                                AS solved_by,
                            count(b.user_id) AS attempted_by
                     FROM authoring.problems p
+                    JOIN authoring.categories c ON c.slug = p.category
                     LEFT JOIN competition.practice_bests b ON b.problem_id = p.id
-                    GROUP BY p.id
-                    ORDER BY p.created_at
+                    GROUP BY p.id, c.position
+                    ORDER BY c.position, p.title
                     """
                 )
             )
@@ -105,6 +108,8 @@ async def arena(request: Request, response: Response, tenant_id: Tenant) -> Aren
             ArenaProblem(
                 slug=p.slug,
                 title=p.title,
+                category=p.category,
+                difficulty=p.difficulty,
                 kinds=p.kinds,
                 time_ms=p.time_limit_ms,
                 token_budget=p.token_budget_per_test,

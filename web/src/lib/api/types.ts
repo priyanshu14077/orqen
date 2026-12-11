@@ -5,6 +5,8 @@ type S = components["schemas"];
 
 export type Me = S["MeOut"];
 export type ProblemSummary = S["ProblemSummary"];
+export type Category = S["Category"];
+export type Difficulty = ProblemSummary["difficulty"];
 export type Problem = S["Problem"];
 export type Standing = S["Standing"];
 export type SubmissionRow = S["SubmissionRow"];

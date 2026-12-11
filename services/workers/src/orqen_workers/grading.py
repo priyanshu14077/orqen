@@ -8,7 +8,10 @@ Gate types:
     json_schema        {"schema": {"type": "object", "required": [...]}}
                        (only `type: object` and `required` are checked for now)
     json_fields        {"fields": [...]}  each field equals the expected value
-    numeric_tolerance  {"field": ..., "abs_tol": ...}
+    numeric_tolerance  {"field": ..., "abs_tol": ...} or {"field": ..., "rel_tol": ...}
+                       (with both, either tolerance is enough)
+    set_equal          {"field": ...}  a list holding the expected items in any order;
+                       strings compare case-insensitively, duplicates don't count
 """
 
 from dataclasses import dataclass
@@ -32,6 +35,15 @@ def _number(v: Any) -> float | None:
     return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
 
 
+def _members(v: Any) -> frozenset[Any] | None:
+    if not isinstance(v, list):
+        return None
+    try:
+        return frozenset(x.strip().casefold() if isinstance(x, str) else x for x in v)
+    except TypeError:  # an unhashable item, such as a nested object
+        return None
+
+
 def check(gate: dict[str, Any], output: Any, expected: Any) -> bool:
     kind = gate.get("type")
     if kind == "json_schema":
@@ -47,7 +59,20 @@ def check(gate: dict[str, Any], output: Any, expected: Any) -> bool:
         if not isinstance(output, dict) or not isinstance(expected, dict):
             return False
         got, want = _number(output.get(gate["field"])), _number(expected.get(gate["field"]))
-        return got is not None and want is not None and abs(got - want) <= gate["abs_tol"]
+        if got is None or want is None:
+            return False
+        if "abs_tol" not in gate and "rel_tol" not in gate:
+            raise UnsupportedRule("numeric_tolerance without abs_tol or rel_tol")
+        diff = abs(got - want)
+        return bool(diff <= gate.get("abs_tol", 0) or diff <= gate.get("rel_tol", 0) * abs(want))
+    if kind == "set_equal":
+        if not isinstance(output, dict) or not isinstance(expected, dict):
+            return False
+        got_set, want_set = (
+            _members(output.get(gate["field"])),
+            _members(expected.get(gate["field"])),
+        )
+        return got_set is not None and got_set == want_set
     raise UnsupportedRule(f"gate type {kind!r}")
 
 

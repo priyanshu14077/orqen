@@ -42,6 +42,10 @@ extend-exclude = ["web"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# Problem data: test inputs read best as one string per line.
+"scripts/catalog/*.py" = ["E501"]
+
 [tool.ruff.lint.isort]
 known-first-party = [
     "orqen_core",

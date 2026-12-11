@@ -276,6 +276,7 @@ erDiagram
     TENANTS ||--o{ MEMBERSHIPS : has
     USERS ||--o{ MEMBERSHIPS : joins
     TENANTS ||--o{ PROBLEMS : owns
+    CATEGORIES ||--o{ PROBLEMS : classifies
     PROBLEMS ||--o{ PROBLEM_AUTHORS : "written by"
     MEMBERSHIPS ||--o{ PROBLEM_AUTHORS : writes
     PROBLEMS ||--o{ EVAL_RULES : "versioned by"
@@ -307,11 +308,19 @@ erDiagram
     PROBLEMS {
         uuid id PK
         text slug "unique per tenant"
+        text category FK "one per problem"
+        text difficulty "easy | medium | hard"
+        text_array skills "free-form tags"
         text_array kinds "prompt, code"
         text_array models_allowed
         int token_budget_per_test
         numeric pass_mark "accepted at score >= pass_mark"
         text visibility "draft | published"
+    }
+    CATEGORIES {
+        text slug PK "platform-wide, no tenant"
+        text grading "deterministic | tools | judge | sandbox"
+        int position
     }
     PROBLEM_AUTHORS {
         uuid problem_id PK, FK
@@ -355,6 +364,8 @@ erDiagram
 ```
 
 The primary key of `TEST_RESULTS` is what removes duplicates during fan-in. A submission to a problem in `PROBLEM_AUTHORS` for the same user is stored with `ranked = false` and never reaches a leaderboard.
+
+**Taxonomy.** Every problem belongs to one of eight platform-wide categories (migration 0007): extraction, classification, transformation, reasoning and safety are graded by deterministic gates today; tool use, generation and code wait on tool calls, the LLM judge and the sandbox. The seed loads the problem catalog from `scripts/catalog/`, one module per category; `tests/unit/test_catalog.py` checks each problem against its own rule and re-derives the computed answers. `GET /v1/categories` lists the taxonomy with problem counts, and `GET /v1/problems` takes `?category=` and `?difficulty=`.
 
 ### Competition and billing
 
