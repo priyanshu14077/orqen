@@ -141,6 +141,8 @@ def stack(
         "ORQEN_SUPABASE_URL": supabase_url,
         "ORQEN_PROXY_URL": f"http://127.0.0.1:{proxy_port}",
         "ORQEN_PROVIDER": "fake",
+        # The pipeline tests cover the stages, not the sandbox; tests/sandbox/ does that.
+        "ORQEN_EXECUTOR_RUNTIME": "subprocess",
         "ORQEN_CLAIM_IDLE_MS": "1500",
         "ORQEN_LOG_JSON": "true",
     }

@@ -1,13 +1,16 @@
 """Executor: runs the harness for one test case and hands the output to the grader.
 
-For each test job the executor mints a run token, starts `python -m orqen_harness` as
-a subprocess with the task on stdin, and waits up to the problem's time limit. The
-subprocess gets a bare environment, so no secret of the executor's reaches it. M3
-replaces the subprocess with the sandbox container behind the same `run_harness`.
+For each test job the executor mints a run token and runs the harness with the task
+on stdin, waiting up to the problem's time limit. A `Runner` decides where:
 
-Verdicts decided here: TLE (time limit), BUDGET (proxy refused for budget) and ERROR
-(no usable answer). Infrastructure faults are retried as a new job up to
-`MAX_ATTEMPTS`, then recorded as SYSTEM_ERROR.
+    DockerRunner      one locked-down sandbox container per test (sandbox.py); the
+                      default, and the only runtime for anyone outside the team
+    SubprocessRunner  `python -m orqen_harness` on the host with a bare environment;
+                      for tests and CI, which have no sandbox image
+
+Verdicts decided here: TLE (time limit), MLE (the container ran out of memory),
+BUDGET (proxy refused for budget) and ERROR (no usable answer). Infrastructure faults
+are retried as a new job up to `MAX_ATTEMPTS`, then recorded as SYSTEM_ERROR.
 """
 
 import asyncio
@@ -15,7 +18,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import TypeAdapter, ValidationError
 from redis.asyncio import Redis
@@ -27,9 +30,10 @@ from orqen_core.db import DbRole, tenant_tx
 from orqen_core.logging import get_logger
 from orqen_core.models import GradingMsg, SubmissionStatus, TestCaseMsg, Verdict
 from orqen_core.runs import RunGrant
+from orqen_core.settings import Settings
 from orqen_harness.adapter import ToolSpec
 from orqen_harness.protocol import Result, ResultStatus, Task
-from orqen_workers import events
+from orqen_workers import events, sandbox
 from orqen_workers.consumer import Fields, Poison, queue_wait_ms
 
 log = get_logger(__name__)
@@ -58,6 +62,68 @@ def sandbox_env() -> dict[str, str]:
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONUNBUFFERED": "1"}
 
 
+class Runner(Protocol):
+    """Where the harness runs. `task.proxy_url` is set by the runner."""
+
+    proxy_url: str
+
+    async def __call__(self, task: Task, timeout_s: float, memory_mb: int) -> Outcome: ...
+
+
+class SubprocessRunner:
+    """The harness as a host process. Contains nothing; for tests and CI only."""
+
+    def __init__(self, proxy_url: str) -> None:
+        self.proxy_url = proxy_url
+
+    async def __call__(self, task: Task, timeout_s: float, memory_mb: int) -> Outcome:
+        return await run_harness(task, timeout_s)
+
+
+class DockerRunner:
+    def __init__(self, cfg: sandbox.SandboxConfig) -> None:
+        self.cfg = cfg
+        self.proxy_url = cfg.proxy_url
+
+    async def __call__(self, task: Task, timeout_s: float, memory_mb: int) -> Outcome:
+        try:
+            done = await sandbox.run(
+                self.cfg, task.model_dump_json().encode(), memory_mb, timeout_s
+            )
+        except FileNotFoundError:
+            return Outcome(None, Verdict.SYSTEM_ERROR, "the docker CLI is not installed")
+        if done.timed_out:
+            return Outcome(None, Verdict.TLE, f"time limit of {timeout_s:g}s exceeded")
+        if done.oom_killed:
+            return Outcome(None, Verdict.MLE, f"memory limit of {memory_mb} MB exceeded")
+        if done.returncode == DOCKER_RUN_FAILED:
+            return Outcome(
+                None, Verdict.SYSTEM_ERROR, f"sandbox did not start: {_tail(done.stderr)}"
+            )
+        return interpret(done.returncode, done.stdout, done.stderr)
+
+
+# `docker run` exits 125 when the daemon couldn't start the container at all.
+DOCKER_RUN_FAILED = 125
+
+
+def make_runner(settings: Settings) -> Runner:
+    if settings.executor_runtime == "subprocess":
+        return SubprocessRunner(settings.proxy_url)
+    return DockerRunner(
+        sandbox.SandboxConfig(
+            image=settings.sandbox_image,
+            network=settings.sandbox_network,
+            proxy_url=settings.sandbox_proxy_url,
+        )
+    )
+
+
+def _tail(err: bytes) -> str:
+    lines = err.decode(errors="replace").strip().splitlines()
+    return lines[-1][:300] if lines else ""
+
+
 async def run_harness(task: Task, timeout_s: float) -> Outcome:
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -76,9 +142,13 @@ async def run_harness(task: Task, timeout_s: float) -> Outcome:
         proc.kill()
         await proc.wait()
         return Outcome(None, Verdict.TLE, f"time limit of {timeout_s:g}s exceeded")
-    if proc.returncode != 0:
-        tail = err.decode(errors="replace").strip().splitlines()[-1:] or [""]
-        return Outcome(None, Verdict.SYSTEM_ERROR, f"harness exited {proc.returncode}: {tail[0]}")
+    return interpret(proc.returncode, out, err)
+
+
+def interpret(returncode: int | None, out: bytes, err: bytes) -> Outcome:
+    """The harness's exit and stdout, as an outcome. The same for every runner."""
+    if returncode != 0:
+        return Outcome(None, Verdict.SYSTEM_ERROR, f"harness exited {returncode}: {_tail(err)}")
     try:
         result = Result.model_validate_json(out)
     except ValidationError:
@@ -108,10 +178,10 @@ def pick_temperature(payload: dict[str, Any], cap: float) -> float:
 
 
 class Executor:
-    def __init__(self, engine: AsyncEngine, redis: Redis, proxy_url: str) -> None:
+    def __init__(self, engine: AsyncEngine, redis: Redis, runner: Runner) -> None:
         self.engine = engine
         self.redis = redis
-        self.proxy_url = proxy_url
+        self.runner = runner
 
     async def handle(self, msg_id: str, fields: Fields) -> None:
         msg = TestCaseMsg.from_fields(fields)
@@ -123,7 +193,7 @@ class Executor:
                         """
                         SELECT s.status, s.user_id, s.payload, p.models_allowed, p.max_steps,
                                p.token_budget_per_test, p.time_limit_ms, p.max_temperature,
-                               p.max_output_tokens, p.tools_spec, tc.input,
+                               p.max_output_tokens, p.tools_spec, p.mem_limit_mb, tc.input,
                                tc.ordinal, tc.is_sample,
                                EXISTS (SELECT FROM judging.test_results r
                                        WHERE r.submission_id = s.id
@@ -161,7 +231,7 @@ class Executor:
         timeout_s = row.time_limit_ms / 1000
         token = await runs.mint(self.redis, grant, ttl_s=int(timeout_s) + TOKEN_GRACE_S)
         task = Task(
-            proxy_url=self.proxy_url,
+            proxy_url=self.runner.proxy_url,
             run_token=token,
             model=pick_model(row.payload, row.models_allowed),
             system=row.payload.get("prompt", ""),
@@ -173,7 +243,7 @@ class Executor:
         )
         started = time.monotonic()
         try:
-            outcome = await run_harness(task, timeout_s)
+            outcome = await self.runner(task, timeout_s, row.mem_limit_mb)
         finally:
             await runs.revoke(self.redis, token)
         latency_ms = int((time.monotonic() - started) * 1000)

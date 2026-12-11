@@ -22,8 +22,9 @@ from orqen_core import streams
 from orqen_core.db import make_engine
 from orqen_core.logging import configure_logging, get_logger
 from orqen_core.settings import Settings, get_settings
+from orqen_workers import sandbox
 from orqen_workers.consumer import Consumer
-from orqen_workers.executor import Executor
+from orqen_workers.executor import DockerRunner, Executor, Runner, make_runner
 from orqen_workers.grader import Grader
 from orqen_workers.orchestrator import Orchestrator
 
@@ -45,6 +46,20 @@ async def bootstrap() -> None:
 
 
 async def serve(names: list[str], settings: Settings, concurrency: int) -> None:
+    runner: Runner | None = None
+    if "executor" in names:
+        runner = make_runner(settings)
+        if isinstance(runner, DockerRunner):
+            try:
+                await sandbox.preflight(runner.cfg)
+            except sandbox.SandboxUnavailable as exc:
+                raise SystemExit(f"executor: {exc}") from exc
+        else:
+            log.warning(
+                "executor.unsandboxed",
+                detail="ORQEN_EXECUTOR_RUNTIME=subprocess runs the harness on the host",
+            )
+        log.info("executor.runtime", runtime=settings.executor_runtime)
     engine = make_engine(settings.database_url, pool_size=max(2, concurrency))
     redis = Redis.from_url(settings.redis_url)
     await streams.ensure_groups(redis)
@@ -61,7 +76,8 @@ async def serve(names: list[str], settings: Settings, concurrency: int) -> None:
             lanes = [streams.SUBMISSIONS_PRIORITY, streams.SUBMISSIONS]
             batch = 1
         elif name == "executor":
-            handle = Executor(engine, redis, settings.proxy_url).handle
+            assert runner is not None
+            handle = Executor(engine, redis, runner).handle
             lanes, batch = [streams.TESTCASES], concurrency
         else:
             handle = Grader(engine, redis).handle

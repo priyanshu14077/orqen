@@ -29,8 +29,16 @@ class Settings(BaseSettings):
     # Which backend the proxy forwards to. `fake` answers every test with its
     # expected output, so the whole pipeline runs without a provider key.
     provider: Literal["fake", "anthropic"] = "fake"
-    # Where sandboxes reach the proxy. The executor puts this in each task.
+    # Where the harness reaches the proxy when it runs as a host process.
     proxy_url: str = "http://localhost:8080"
+
+    # Where the executor runs the harness: `docker`, one sandbox container per test, or
+    # `subprocess`, a bare host process that contains nothing (tests and CI only).
+    executor_runtime: Literal["docker", "subprocess"] = "docker"
+    sandbox_image: str = "orqen-sandbox:dev"
+    sandbox_network: str = "orqen-sandbox"
+    # The proxy as a sandbox container sees it: the relay on the internal network.
+    sandbox_proxy_url: str = "http://proxy-relay:8080"
 
     # The tenant that signed-in users join. Orqen runs one global platform.
     platform_tenant: str = "orqen"

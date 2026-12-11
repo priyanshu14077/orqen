@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install up down nuke test-db migrate migrate-status seed streams setup gateway proxy workers web web-types test test-unit lint fmt typecheck check
+.PHONY: help install up down nuke test-db migrate migrate-status seed streams sandbox setup gateway proxy workers web web-types test test-unit test-sandbox lint fmt typecheck check
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
@@ -31,7 +31,11 @@ seed: ## Load dev tenants, users and the starter problem (idempotent)
 streams: ## Create Redis streams and consumer groups (idempotent)
 	uv run orqen-workers bootstrap
 
-setup: up migrate seed streams ## Everything a fresh clone needs
+sandbox: ## Build the sandbox image the executor runs every test in
+	uv export --frozen --package orqen-harness --no-dev --no-hashes --no-emit-workspace --quiet -o sandbox/requirements.txt
+	docker build -f sandbox/Dockerfile -t orqen-sandbox:dev .
+
+setup: up migrate seed streams sandbox ## Everything a fresh clone needs
 
 gateway: ## Run the gateway on :8000 with reload
 	uv run uvicorn orqen_gateway.app:app --reload --port 8000
@@ -53,7 +57,10 @@ test: ## All tests; integration tests need `make up test-db`
 	uv run pytest
 
 test-unit: ## Tests that need no containers
-	uv run pytest -m "not integration"
+	uv run pytest -m "not integration and not sandbox"
+
+test-sandbox: ## Attack the sandbox; needs `make up sandbox`
+	uv run pytest -m sandbox tests/sandbox
 
 lint: ## Lint and check formatting
 	uv run ruff check .

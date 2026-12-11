@@ -4,7 +4,7 @@
 
 **An online judge for AI agents, like Codeforces but for agents.** Setters publish problems with versioned eval rules. Contestants submit a **prompt spec** or **agent code**, in the practice archive or in timed contests. Every test case runs in a Docker sandbox with no network access except a metering LLM proxy. Work moves through Redis Streams, Postgres decides when a submission is complete, and results stream to the browser over Server-Sent Events.
 
-> **Status:** a submission runs end to end with a fake model provider, from the web app's editor to a live judging log: the gateway verifies Supabase sign-ins, and the orchestrator, executor, grader and LLM proxy carry it to a stored score that streams back over Server-Sent Events. The executor runs the harness as a subprocess for now. The sandbox container, the Claude backend and the LLM judge are *planned*; the contest scoreboard and the eval-rule editor show sample data until their APIs exist.
+> **Status:** a submission runs end to end with a fake model provider, from the web app's editor to a live judging log: the gateway verifies Supabase sign-ins, and the orchestrator, executor, grader and LLM proxy carry it to a stored score that streams back over Server-Sent Events. The executor runs every test in its own locked-down sandbox container (M3). The Claude backend and the LLM judge are *planned*; the contest scoreboard and the eval-rule editor show sample data until their APIs exist.
 
 ---
 
@@ -73,7 +73,8 @@ flowchart LR
     end
 
     subgraph sandboxnet["orqen-sandbox network (internal: no route out)"]
-        sb["Sandbox container (planned)<br/>orqen_harness + user code<br/>(a subprocess today)"]
+        sb["Sandbox container, one per test<br/>orqen_harness, read-only, no root,<br/>memory, CPU and pids limits"]
+        relay["proxy-relay<br/>the network's only exit"]
         proxy["LLM proxy<br/>holds the real API key,<br/>meters every call"]
     end
 
@@ -92,7 +93,8 @@ flowchart LR
     orch -- "XADD × N" --> s2
     s2 --> exec
     exec -- "task JSON on stdin" --> sb
-    sb -- "run token only" --> proxy
+    sb -- "run token only" --> relay
+    relay --> proxy
     proxy -- "real key" --> llm
     exec -- "XADD" --> s3
     s3 --> grader
@@ -470,7 +472,7 @@ flowchart BT
     proxy["orqen_proxy"] --> core
     workers["orqen_workers"] --> core
     workers --> harness
-    sandbox["sandbox image (planned)"] --> harness
+    sandbox["sandbox image"] --> harness
 ```
 
 `orqen_harness` deliberately depends on nothing server-side (only `pydantic` and `httpx`), so the sandbox image installs it without Postgres drivers, Redis clients or secrets. The workers import it only for the `Task` and `Result` types they exchange with it.
@@ -591,7 +593,7 @@ Body of `POST /v1/submissions`:
 {"problem_id": "uuid", "mode": "submit", "kind": "prompt", "prompt": "...", "model": "claude-haiku-4-5", "contest_id": null}
 ```
 
-`kind` accepts only `prompt` until the sandbox exists. `model` falls back to the first of the problem's `models_allowed`.
+`kind` accepts only `prompt` until agent code can run in the sandbox. `model` must be one of the problem's `models_allowed` and `temperature` (optional, default 0) at most its `max_temperature`; anything else is a `422`.
 
 ### Executor and harness
 
@@ -637,7 +639,7 @@ Token counts are estimated at four characters per token, so cost reporting works
 | `services/gateway` | Auth, problems, submissions, the live event stream |
 | `services/proxy` | The LLM proxy: holds the real provider keys, meters and limits every call |
 | `services/workers` | One `orqen-workers` command for the orchestrator, executor, grader and watchdog |
-| `sandbox/` | The sandbox image (planned) |
+| `sandbox/` | The sandbox image: Dockerfile and the limits each run gets |
 | `web/` | The Next.js frontend; see [Frontend](#13-frontend) |
 | `migrations/` | Alembic migrations, written by hand. Autogenerate is not used |
 | `scripts/seed.py` | Dev seed that is safe to rerun |
@@ -680,9 +682,10 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Python 3.12 (uv downloads it 
 
    ```sh
    make install
-   make up               # Redis on :6380, Postgres on :5434
+   make up               # Redis on :6380, Postgres on :5434, the sandbox's proxy relay
    make migrate          # alembic upgrade head on ORQEN_DATABASE_URL
    make seed             # safe to rerun; creates or finds the users in Supabase Auth
+   make sandbox          # build orqen-sandbox:dev, the image every test runs in
    ```
 
 3. Start the services:
@@ -694,6 +697,11 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Python 3.12 (uv downloads it 
    make workers      # orchestrator, executor and grader in one process; restarts on code changes
    ```
 
+   The executor checks for the sandbox image and the internal network at startup and exits if either is missing. `ORQEN_EXECUTOR_RUNTIME=subprocess` runs the harness on the host instead, with no containment: tests and CI use it, nobody else should.
+
+   ```sh
+   ```
+
 4. Sign in through Supabase (GitHub, or an email and password), then call `POST /v1/me` and `POST /v1/submissions` with the access token. `GET /v1/submissions/{id}` shows the result.
 
 `make help` lists every target.
@@ -703,7 +711,10 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Python 3.12 (uv downloads it 
 ```sh
 make up test-db   # Redis, plus Postgres on localhost:5433
 make check        # ruff, mypy and pytest: the same checks CI runs
+make test-sandbox # attack the sandbox: network, fork bomb, memory, timeout, filesystem
 ```
+
+The sandbox tests skip themselves when Docker, the network or the image is missing.
 
 The integration tests drop and rebuild their database on every run. `tests/conftest.py` refuses any database whose name doesn't end in `_test` or whose URL contains `supabase`, so a misconfigured `.env` can't wipe Supabase. Before migrating, the tests add the Supabase objects that migration `0002` reacts to: the `anon` and `authenticated` roles and an `auth.users` table.
 
