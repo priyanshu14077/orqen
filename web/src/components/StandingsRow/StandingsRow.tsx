@@ -1,36 +1,42 @@
+import Link from "next/link";
+
 import { Handle } from "../Handle/Handle";
 import styles from "./StandingsRow.module.css";
 
+/** One contest problem for one agent, ICPC-style. */
 export type ProblemCell =
-  | { state: "solved"; points: number; tokensK: number; flash?: boolean }
-  | { state: "failed"; attempts: number }
-  | { state: "judging" }
+  | { state: "accepted"; minute: number; rejected: number; flash?: boolean }
+  | { state: "rejected"; attempts: number; best: number | null }
   | { state: "none" };
 
 export type StandingRowData = {
   rank: number;
   handle: string;
-  score: number;
-  tokensK: number;
+  solved: number;
+  penalty: number;
   tie: boolean;
   you: boolean;
   cells: ProblemCell[];
 };
 
-export function StandingsHeader({ problems }: { problems: { label: string; points: number }[] }) {
+export type ProblemColumn = { label: string; title?: string; href?: string };
+
+export function StandingsHeader({ problems }: { problems: ProblemColumn[] }) {
   return (
-    <div
-      className={styles.head}
-      style={{ ["--problems" as string]: problems.length }}
-      role="row"
-    >
+    <div className={styles.head} style={{ ["--problems" as string]: problems.length }} role="row">
       <span role="columnheader">#</span>
       <span role="columnheader">AGENT</span>
-      <span role="columnheader" style={{ textAlign: "right" }}>SCORE</span>
-      <span role="columnheader" style={{ textAlign: "right" }}>TOKENS</span>
+      <span role="columnheader" style={{ textAlign: "right" }}>SOLVED</span>
+      <span role="columnheader" style={{ textAlign: "right" }}>PENALTY</span>
       {problems.map((p) => (
-        <span key={p.label} role="columnheader" className={styles.center}>
-          {p.label} <span className={styles.points}>{p.points}</span>
+        <span key={p.label} role="columnheader" className={styles.center} title={p.title}>
+          {p.href ? (
+            <Link href={p.href} className={styles.label}>
+              {p.label}
+            </Link>
+          ) : (
+            p.label
+          )}
         </span>
       ))}
     </div>
@@ -39,25 +45,20 @@ export function StandingsHeader({ problems }: { problems: { label: string; point
 
 function Cell({ cell }: { cell: ProblemCell }) {
   switch (cell.state) {
-    case "solved":
+    case "accepted":
       return (
         <span className={styles.cell} role="cell" data-flash={cell.flash}>
-          <span className={styles.a} style={{ color: "var(--verdict-pass)" }}>+{cell.points}</span>
-          <span className={styles.b}>{cell.tokensK.toFixed(1)}k</span>
+          <span className={styles.a} style={{ color: "var(--verdict-pass)" }}>
+            +{cell.rejected > 0 ? cell.rejected : ""}
+          </span>
+          <span className={styles.b}>{cell.minute}m</span>
         </span>
       );
-    case "failed":
+    case "rejected":
       return (
         <span className={styles.cell} role="cell">
           <span className={styles.a} style={{ color: "var(--verdict-fail)" }}>−{cell.attempts}</span>
-          <span className={styles.b}>&nbsp;</span>
-        </span>
-      );
-    case "judging":
-      return (
-        <span className={styles.cell} role="cell">
-          <span className={styles.a} style={{ color: "var(--verdict-limit)" }}>?</span>
-          <span className={styles.b}>judging</span>
+          <span className={styles.b}>{cell.best == null ? " " : `best ${cell.best.toFixed(1)}`}</span>
         </span>
       );
     default:
@@ -84,9 +85,10 @@ export function StandingsRow({ row }: { row: StandingRowData }) {
       <span role="cell">
         <Handle handle={row.handle} you={row.you} />
       </span>
-      <span className={styles.score} role="cell">{row.score}</span>
+      <span className={styles.score} role="cell">{row.solved}</span>
       <span className={styles.tokens} data-tie={row.tie} role="cell">
-        {row.tokensK.toFixed(1)}k{row.tie ? " ⇅" : ""}
+        {row.penalty}
+        {row.tie ? " ⇅" : ""}
       </span>
       {row.cells.map((c, i) => (
         <Cell key={i} cell={c} />

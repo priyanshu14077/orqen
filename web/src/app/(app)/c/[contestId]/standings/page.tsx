@@ -1,16 +1,26 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 
 import { ContestBoard } from "@/features/contest/ContestBoard";
-import { serverNow as now } from "@/lib/server/clock";
-import { getMe } from "@/lib/server/viewer";
+import type { Contest, Standings } from "@/lib/api/types";
+import { gateway, GatewayError } from "@/lib/server/gateway";
+import { isUuid } from "@/lib/uuid";
 
 export const metadata: Metadata = { title: "standings" };
 
-// The preview contest ends 2h14m37s after the hour it is viewed in, so the clock is
-// stable across reloads within that hour. The server sends its own time for the offset.
-export default async function StandingsPage() {
-  const me = await getMe();
-  const serverNow = now();
-  const hour = Math.floor(serverNow / 3_600_000) * 3_600_000;
-  return <ContestBoard handle={me.handle} serverNow={serverNow} endsAt={hour + (2 * 3600 + 14 * 60 + 37) * 1000} />;
+type Props = { params: Promise<{ contestId: string }> };
+
+/** A contest's scoreboard. Both reads run as the signed-in user, so row-level security
+ * decides what they see; a contest they can't see is a 404 like one that doesn't exist. */
+export default async function StandingsPage({ params }: Props) {
+  const { contestId } = await params;
+  if (!isUuid(contestId)) notFound();
+  const [contest, standings] = await Promise.all([
+    gateway<Contest>(`/v1/contests/${contestId}`),
+    gateway<Standings>(`/v1/contests/${contestId}/standings`),
+  ]).catch((err: unknown) => {
+    if (err instanceof GatewayError && err.status === 404) notFound();
+    throw err;
+  });
+  return <ContestBoard contest={contest} standings={standings} />;
 }

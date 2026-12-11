@@ -183,6 +183,7 @@ async def cleanup(seeded: AsyncEngine) -> AsyncIterator[None]:
         for table in (
             "ops.llm_usage",
             "competition.practice_bests",
+            "competition.contest_standings",
             "judging.submissions",
             "billing.subscriptions",
             "identity.memberships",
@@ -609,3 +610,35 @@ async def test_the_public_arena_shows_handles_and_never_emails(
     assert body["ranked_agents"] >= 1
     assert body["leaders"] and body["leaders"][0]["rank"] == 1
     assert "@" not in resp.text
+
+
+# Contests ------------------------------------------------------------------------------
+
+
+async def test_a_contest_submit_lands_on_the_contest_standings(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    contest = str(seed.sid("contest", seed.TENANT, seed.CONTEST_SLUG))
+    detail = (await client.get(f"/v1/contests/{contest}", headers=user.headers)).json()
+    problem = detail["problems"][0]
+    assert (problem["label"], detail["phase"]) == ("A", "running")
+
+    body = {"problem_id": problem["problem_id"], "mode": "submit", "prompt": PROMPT}
+    # While the contest runs, its problems take contest submits only.
+    practice = await client.post("/v1/submissions", headers=user.headers, json=body)
+    assert practice.status_code == 404
+    resp = await client.post(
+        "/v1/submissions", headers=user.headers, json=body | {"contest_id": contest}
+    )
+    assert resp.status_code == 202, resp.text
+    done = await finished(client, user, resp.json()["submission_id"])
+    assert (done["status"], done["score"]) == ("COMPLETED", 100.0)
+
+    board = (await client.get(f"/v1/contests/{contest}/standings", headers=user.headers)).json()
+    [mine] = [r for r in board["rows"] if r["you"]]
+    assert mine["solved"] == 1
+    assert mine["cells"][0]["accepted"] is True
+    assert mine["cells"][0]["submits"] == 1
+    assert mine["penalty"] == mine["cells"][0]["accepted_minute"] >= 0
+    assert "@" not in json.dumps(board)

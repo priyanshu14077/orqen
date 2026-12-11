@@ -13,7 +13,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const tabs: Tab[] = [
     { key: "problems", label: "problems", href: "/problems", match: "^/(problems|p/)" },
     { key: "judge", label: "judge", href: "/submissions", match: "^/(s/|submissions)" },
-    { key: "contest", label: "contest", href: "/c/round-1/standings", match: "^/c/" },
+    { key: "contests", label: "contests", href: "/contests", match: "^/(contests|c/)" },
   ];
   if (me.role === "admin") {
     tabs.push({ key: "admin", label: "admin", href: "/admin/rules/invoice-extractor", match: "^/admin" });

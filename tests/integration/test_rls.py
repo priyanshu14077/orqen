@@ -226,14 +226,21 @@ async def test_hidden_test_outputs_stay_hidden(conn: AsyncConnection) -> None:
 
 
 async def test_a_problem_in_an_upcoming_contest_is_hidden(conn: AsyncConnection) -> None:
-    await contest(conn, "1 hour", "3 hours")
+    upcoming = await contest(conn, "1 hour", "3 hours")
     await act(conn, DbRole.CONTESTANT, CONTESTANT)
     hidden = "SELECT count(*) FROM {} WHERE {} = :p"
     assert await scalar(conn, hidden.format("authoring.problems", "id"), p=PROBLEM) == 0
     assert await scalar(conn, hidden.format("authoring.test_cases", "problem_id"), p=PROBLEM) == 0
     # Problems outside the contest stay listed.
     assert await scalar(conn, "SELECT count(*) FROM authoring.problems") == len(CATALOG) - 1
-    assert await scalar(conn, "SELECT count(*) FROM competition.contest_problems") == 0
+    assert (
+        await scalar(
+            conn,
+            "SELECT count(*) FROM competition.contest_problems WHERE contest_id = :c",
+            c=upcoming,
+        )
+        == 0
+    )
 
 
 async def test_during_a_contest_its_problems_take_contest_submits_only(

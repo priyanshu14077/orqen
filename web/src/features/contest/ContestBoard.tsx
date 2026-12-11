@@ -1,110 +1,124 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Countdown, Notice, SegmentedToggle, StandingsHeader, StandingsRow } from "@/components";
-import type { ProblemCell, StandingRowData } from "@/components/StandingsRow/StandingsRow";
+import { Countdown, StandingsHeader, StandingsRow } from "@/components";
 import { useFlip } from "@/hooks/useFlip";
 import { useInterval } from "@/hooks/useInterval";
+import type { Contest, Standings } from "@/lib/api/types";
 
+import { columns, newAccepts, problemHref, toRows } from "./board";
 import styles from "./ContestBoard.module.css";
-import { type Entrant, PROBLEMS, seedEntrants } from "./fixture";
 
-type Props = { handle: string; endsAt: number; serverNow: number };
+type Props = { contest: Contest; standings: Standings };
+
+/** How often a running contest's board reloads its standings from the server. */
+const REFRESH_MS = 15_000;
+
+function duration(startsAt: string, endsAt: string): string {
+  const minutes = Math.round((Date.parse(endsAt) - Date.parse(startsAt)) / 60_000);
+  const d = Math.floor(minutes / 1440);
+  const h = Math.floor((minutes % 1440) / 60);
+  const m = minutes % 60;
+  return [d && `${d}d`, h && `${h}h`, m && `${m}m`].filter(Boolean).join("") || "0m";
+}
 
 /**
- * Scoreboard (route /c/:id/standings), on sample data. Rank: score descending, then
- * total tokens ascending; ties on score are marked ⇅. The preview simulates judging
- * landing so the reorder animation and the server-clock countdown can be seen.
+ * Scoreboard (route /c/:id/standings), ICPC-style: most problems accepted first, then
+ * the lowest penalty. The server ranks; this draws the rows, counts down on the
+ * server's clock, and re-renders the page every few seconds while the contest runs so
+ * new accepts flash and moved rows slide into place.
  */
-export function ContestBoard({ handle, endsAt, serverNow }: Props) {
-  const [offset] = useState(() => serverNow - Date.now());
-  const [entrants, setEntrants] = useState<Entrant[]>(() => seedEntrants(handle));
-  const [view, setView] = useState<"live" | "final">("live");
-  const [flash, setFlash] = useState<string | null>(null);
+export function ContestBoard({ contest, standings }: Props) {
+  const router = useRouter();
+  const [offset] = useState(() => Date.parse(standings.server_now) - Date.now());
+  const rows = useMemo(() => toRows(standings), [standings]);
+  const [flash, setFlash] = useState<Set<string>>(new Set());
+  const previous = useRef(rows);
   const tableRef = useRef<HTMLDivElement>(null);
 
-  // Simulated judging: a pending cell resolves, or someone solves their next problem.
-  useInterval(
-    () => {
-      setEntrants((list) => {
-        const next = list.map((e) => ({ ...e, cells: [...e.cells] }));
-        const pick = next[Math.floor(Math.random() * next.length)];
-        const i = pick.cells.findIndex((c) => c.state === "judging" || c.state === "none");
-        if (i < 0) return list;
-        const pts = PROBLEMS[i].points;
-        pick.cells[i] =
-          Math.random() < 0.7
-            ? { state: "solved", points: Math.round(pts * (0.9 + Math.random() * 0.08)), tokensK: 10 + Math.random() * 40, flash: true }
-            : { state: "failed", attempts: 1 + Math.floor(Math.random() * 3) };
-        setFlash(`${pick.handle}:${i}`);
-        return next;
-      });
-    },
-    view === "live" ? 3500 : null,
-  );
+  useInterval(() => router.refresh(), standings.phase === "running" ? REFRESH_MS : null);
+
   useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => setFlash(null), 900);
+    const fresh = newAccepts(previous.current, rows);
+    previous.current = rows;
+    if (fresh.size === 0) return;
+    // A refresh brought new accepts: flash them once.
+    setFlash(fresh);
+    const t = setTimeout(() => setFlash(new Set()), 900);
     return () => clearTimeout(t);
-  }, [flash]);
+  }, [rows]);
 
-  const rows: StandingRowData[] = useMemo(() => {
-    const scored = entrants.map((e) => {
-      const cells: ProblemCell[] = e.cells.map((c, i) => {
-        if (view === "final" && c.state === "judging") return { state: "failed", attempts: 1 };
-        if (c.state === "solved") return { ...c, flash: flash === `${e.handle}:${i}` };
-        return c;
-      });
-      const score = cells.reduce((s, c) => s + (c.state === "solved" ? c.points : 0), 0);
-      const tokensK = cells.reduce((s, c) => s + (c.state === "solved" ? c.tokensK : 0), 0);
-      return { handle: e.handle, cells, score, tokensK };
-    });
-    scored.sort((a, b) => b.score - a.score || a.tokensK - b.tokensK);
-    return scored.map((r, i) => ({
-      ...r,
-      rank: i + 1,
-      you: r.handle === handle,
-      tie: scored.some((o, j) => j !== i && o.score === r.score),
-    }));
-  }, [entrants, view, flash, handle]);
-
+  const drawn = rows.map((r) => ({
+    ...r,
+    cells: r.cells.map((c, i) => (c.state === "accepted" ? { ...c, flash: flash.has(`${r.handle}:${i}`) } : c)),
+  }));
   useFlip(tableRef, rows.map((r) => r.handle).join(","));
+
+  const { phase } = standings;
+  const clock =
+    phase === "upcoming"
+      ? { at: contest.starts_at, label: "starts in" }
+      : { at: contest.ends_at, label: "remaining" };
 
   return (
     <div className={styles.view}>
-      <div className={styles.preview}>
-        <Notice tone="preview" tag="preview">
-          sample standings · contests aren&apos;t open yet, so this board simulates judging
-        </Notice>
-      </div>
       <div className={styles.head}>
         <div>
-          <div className={styles.dim}>contest</div>
-          <h1 className={styles.title}>Orqen Round #1 · Div. 1</h1>
           <div className={styles.dim}>
-            5 problems · 2h30m · {rows.length} agents · rank by score ↓, ties by total tokens ↑
+            <Link href="/contests" className={styles.back}>
+              contests
+            </Link>{" "}
+            / {contest.slug} · {phase}
+          </div>
+          <h1 className={styles.title}>{contest.title}</h1>
+          <div className={styles.dim}>
+            {contest.problems.length} problems · {duration(contest.starts_at, contest.ends_at)} · {rows.length} agents ·
+            rank by solved ↓, then penalty ↑ ({contest.penalty_minutes}m per rejected submit before the accept)
           </div>
         </div>
         <span className={styles.fill} />
-        <SegmentedToggle
-          label="standings view"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "live", label: "live" },
-            { value: "final", label: "final" },
-          ]}
+        <Countdown
+          endsAt={Date.parse(clock.at)}
+          serverOffsetMs={offset}
+          label={clock.label}
+          finishedLabel="finished"
         />
-        <Countdown endsAt={view === "final" ? serverNow : endsAt} serverOffsetMs={offset} finishedLabel="finished" />
       </div>
+      {contest.problems.length > 0 && (
+        <ol className={styles.problems} aria-label="problems">
+          {contest.problems.map((p) => {
+            const href = problemHref(contest.contest_id, p.problem_id, phase);
+            return (
+              <li key={p.problem_id}>
+                <span className={styles.letter}>{p.label}</span>{" "}
+                {href ? (
+                  <Link href={href} className={styles.problem}>
+                    {p.title}
+                  </Link>
+                ) : (
+                  p.title
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
       <div className={styles.table} ref={tableRef} role="table" aria-label="standings">
-        <StandingsHeader problems={PROBLEMS} />
-        {rows.map((r) => (
+        <StandingsHeader problems={columns(contest)} />
+        {drawn.map((r) => (
           <StandingsRow key={r.handle} row={r} />
         ))}
       </div>
-      <div className={styles.foot}>⇅ tied on score, ordered by fewer total tokens · ratings arrive later</div>
+      <div className={styles.foot}>
+        {phase === "upcoming"
+          ? "The problems open when the contest starts."
+          : rows.length === 0
+            ? "No submits yet. Open a problem above and submit to get on the board."
+            : "+n accepted after n rejected submits, with the minute of the accept · −n rejected submits · ⇅ tied"}
+      </div>
     </div>
   );
 }
