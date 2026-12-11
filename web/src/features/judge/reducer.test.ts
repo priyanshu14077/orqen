@@ -37,6 +37,32 @@ describe("judgeReducer", () => {
     expect(judgeReducer(s0, { type: "events", events: [test(3, 1, "PASS")] }).resync).toBe(true);
   });
 
+  it("moves between QUEUED and WAITING both ways, then on", () => {
+    const held = fromSnapshot(snapshot([status(1, "WAITING")], "WAITING"));
+    expect(held.status).toBe("WAITING");
+    const admitted = judgeReducer(held, { type: "events", events: [status(2, "QUEUED"), status(3, "EXPANDING")] });
+    expect(admitted.status).toBe("EXPANDING");
+    expect(judgeReducer(admitted, { type: "events", events: [status(4, "WAITING")] }).status).toBe("EXPANDING");
+  });
+
+  it("completes a timed-out submission without a score", () => {
+    const s0 = fromSnapshot(snapshot([status(1, "RUNNING", 3)]));
+    const done: JudgeEvent = {
+      ...base,
+      seq: 2,
+      type: "completed",
+      status: "TIMED_OUT",
+      score: null,
+      passed: null,
+      total: 3,
+      tokens: null,
+    };
+    const s1 = judgeReducer(s0, { type: "events", events: [done] });
+    expect(s1.status).toBe("TIMED_OUT");
+    expect(s1.completed?.score).toBeNull();
+    expect(s1.total).toBe(3);
+  });
+
   it("never moves the stage backwards", () => {
     const s0 = fromSnapshot(snapshot([status(1, "RUNNING", 2)]));
     expect(judgeReducer(s0, { type: "events", events: [status(2, "EXPANDING")] }).status).toBe("RUNNING");

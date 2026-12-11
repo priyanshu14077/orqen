@@ -155,7 +155,13 @@ export function JudgeView({ snapshot, handle }: Props) {
           {completed && (
             <div className={styles.summary}>
               <span className={styles.final}>
-                FINAL <CountUp value={completed.score} decimals={1} /> / 100
+                {completed.score === null ? (
+                  <>{completed.status.replace("_", " ")}{completed.detail ? ` · ${completed.detail}` : ""}</>
+                ) : (
+                  <>
+                    FINAL <CountUp value={completed.score} decimals={1} /> / 100
+                  </>
+                )}
               </span>
               <span>
                 {VERDICTS.filter((v) => sum.counts[v]).map((v, i) => (
@@ -166,7 +172,7 @@ export function JudgeView({ snapshot, handle }: Props) {
                 ))}
               </span>
               <span>
-                tokens <span className={styles.v}>{int(completed.tokens)}</span>
+                tokens <span className={styles.v}>{completed.tokens === null ? "—" : int(completed.tokens)}</span>
               </span>
               <span>
                 sys retries <span className={styles.v}>{sum.retries}</span>
@@ -196,7 +202,7 @@ export function JudgeView({ snapshot, handle }: Props) {
             content: (
               <>
                 <span>
-                  score <span style={{ color: "var(--fg-bright)" }}>{completed ? completed.score.toFixed(1) : "—"}</span>/100
+                  score <span style={{ color: "var(--fg-bright)" }}>{completed?.score != null ? completed.score.toFixed(1) : "—"}</span>/100
                 </span>
                 <span>
                   passed <span style={{ color: "var(--verdict-pass)" }}>{sum.passed}</span>/{total || "—"}

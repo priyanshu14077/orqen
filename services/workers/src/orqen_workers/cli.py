@@ -15,6 +15,7 @@ import asyncio
 import os
 import signal
 import socket
+from collections.abc import Awaitable
 
 from redis.asyncio import Redis
 
@@ -26,10 +27,11 @@ from orqen_workers import sandbox
 from orqen_workers.consumer import Consumer
 from orqen_workers.executor import DockerRunner, Executor, Runner, make_runner
 from orqen_workers.grader import Grader
-from orqen_workers.orchestrator import Orchestrator
+from orqen_workers.orchestrator import Caps, Orchestrator
+from orqen_workers.watchdog import Watchdog
 
 log = get_logger(__name__)
-WORKERS = ("orchestrator", "executor", "grader")
+WORKERS = ("orchestrator", "executor", "grader", "watchdog")
 
 
 async def bootstrap() -> None:
@@ -69,10 +71,15 @@ async def serve(names: list[str], settings: Settings, concurrency: int) -> None:
         loop.add_signal_handler(sig, stop.set)
     me = f"{socket.gethostname()}-{os.getpid()}"
 
+    caps = Caps(per_user=settings.inflight_per_user, per_tenant=settings.inflight_per_tenant)
+    loops: list[Awaitable[None]] = []
+    if "watchdog" in names:
+        dog = Watchdog(engine, redis, caps, settings.requeue_after_s)
+        loops.append(dog.run(stop, settings.watchdog_interval_s))
     consumers = []
-    for name in names:
+    for name in (n for n in names if n != "watchdog"):
         if name == "orchestrator":
-            handle = Orchestrator(engine, redis).handle
+            handle = Orchestrator(engine, redis, caps).handle
             lanes = [streams.SUBMISSIONS_PRIORITY, streams.SUBMISSIONS]
             batch = 1
         elif name == "executor":
@@ -93,7 +100,7 @@ async def serve(names: list[str], settings: Settings, concurrency: int) -> None:
             )
         )
     try:
-        await asyncio.gather(*(c.run(stop) for c in consumers))
+        await asyncio.gather(*(c.run(stop) for c in consumers), *loops)
     finally:
         await redis.aclose()
         await engine.dispose()

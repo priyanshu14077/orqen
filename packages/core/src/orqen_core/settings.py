@@ -46,6 +46,15 @@ class Settings(BaseSettings):
     # claimed by another one.
     claim_idle_ms: int = 60_000
 
+    # Submissions one user, and one tenant, may have in the pipeline at once. More wait
+    # as WAITING until the watchdog admits them.
+    inflight_per_user: int = 2
+    inflight_per_tenant: int = 32
+    # How often the watchdog sweeps, and how long a QUEUED submission may go without
+    # a stream entry before it is re-enqueued.
+    watchdog_interval_s: float = 2.0
+    requeue_after_s: int = 30
+
 
 @lru_cache
 def get_settings() -> Settings:

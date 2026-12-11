@@ -16,6 +16,8 @@ export type SubmissionIn = S["SubmissionIn"];
 
 export type Verdict = "PASS" | "FAIL" | "TLE" | "MLE" | "ERROR" | "BUDGET" | "SYSTEM_ERROR";
 export type Stage = "QUEUED" | "EXPANDING" | "RUNNING" | "AGGREGATING" | "COMPLETED";
+/** Held back by the in-flight cap; shown at the QUEUED stage. */
+export type HeldStatus = "WAITING";
 export type TerminalStatus = "COMPLETED" | "FAILED" | "TIMED_OUT";
 
 /** Live judging events, as `orqen_gateway.live.ALLOWED` lets them through. */
@@ -36,12 +38,14 @@ export type TestEvent = Base & {
   latency_ms: number | null;
   detail?: string;
 };
+/** A TIMED_OUT submission completes without a score, a pass count or a token total. */
 export type CompletedEvent = Base & {
   type: "completed";
   status: string;
-  score: number;
-  passed: number;
-  total: number;
-  tokens: number;
+  score: number | null;
+  passed: number | null;
+  total: number | null;
+  tokens: number | null;
+  detail?: string;
 };
 export type JudgeEvent = MetaEvent | StatusEvent | TestEvent | CompletedEvent;

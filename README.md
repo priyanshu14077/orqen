@@ -69,7 +69,7 @@ flowchart LR
         orch["Orchestrator<br/>fan-out"]
         exec["Executor<br/>runs the harness per test"]
         grader["Grader + Aggregator<br/>gates, judge, fan-in"]
-        wd["Reclaim (XAUTOCLAIM) in every worker<br/>timeout watchdog planned"]
+        wd["Reclaim (XAUTOCLAIM) in every worker<br/>watchdog: time-outs, admission, re-enqueue"]
     end
 
     subgraph sandboxnet["orqen-sandbox network (internal: no route out)"]
@@ -169,16 +169,17 @@ A worker acks a message (`XACK`) only after its output is durable: either the ne
 
 ```mermaid
 stateDiagram-v2
-    [*] --> WAITING: tenant at its in-flight cap
     [*] --> QUEUED
-    WAITING --> QUEUED: a slot frees up
+    QUEUED --> WAITING: user or tenant at its in-flight cap
+    WAITING --> QUEUED: watchdog, once a slot frees
+    QUEUED --> QUEUED: watchdog re-enqueues one lost before its XADD
     QUEUED --> EXPANDING: orchestrator picks it up
     EXPANDING --> RUNNING: N test jobs added
     RUNNING --> AGGREGATING: last result counted
     AGGREGATING --> COMPLETED: score stored and published
     QUEUED --> FAILED: system error
     EXPANDING --> FAILED: system error
-    RUNNING --> TIMED_OUT: watchdog, older than the global limit
+    RUNNING --> TIMED_OUT: watchdog, past started_at + tests x time limit + 2 min
     COMPLETED --> [*]
     FAILED --> [*]
     TIMED_OUT --> [*]

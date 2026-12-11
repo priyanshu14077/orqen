@@ -165,7 +165,7 @@ def stack(
         gateway = s.start("gateway", *uvicorn, str(gateway_port), "orqen_gateway.app:app")
         wait_http(f"http://127.0.0.1:{proxy_port}/healthz", proxy)
         wait_http(f"{s.gateway_url}/healthz", gateway)
-        for name in ("orchestrator", "executor", "grader"):
+        for name in ("orchestrator", "executor", "grader", "watchdog"):
             s.worker(name)
         yield s
     finally:

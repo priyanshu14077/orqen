@@ -21,7 +21,16 @@ export type JudgeAction =
   | { type: "snapshot"; snapshot: Snapshot }
   | { type: "events"; events: JudgeEvent[] };
 
-const ORDER = ["QUEUED", "EXPANDING", "RUNNING", "AGGREGATING", "COMPLETED"];
+// WAITING (held by the in-flight cap) and QUEUED are one stage: a submission moves
+// between them both ways.
+const RANK: Record<string, number> = {
+  WAITING: 0,
+  QUEUED: 0,
+  EXPANDING: 1,
+  RUNNING: 2,
+  AGGREGATING: 3,
+  COMPLETED: 4,
+};
 const TERMINAL = new Set(["COMPLETED", "FAILED", "TIMED_OUT"]);
 
 export function isTerminal(status: string): boolean {
@@ -31,7 +40,7 @@ export function isTerminal(status: string): boolean {
 function advance(current: string, next: string): string {
   if (isTerminal(current)) return current;
   if (isTerminal(next)) return next;
-  return ORDER.indexOf(next) > ORDER.indexOf(current) ? next : current;
+  return (RANK[next] ?? -1) >= (RANK[current] ?? -1) ? next : current;
 }
 
 function fold(base: JudgeState, events: JudgeEvent[]): JudgeState {
@@ -43,7 +52,7 @@ function fold(base: JudgeState, events: JudgeEvent[]): JudgeState {
     if (e.type === "status") {
       s = { ...s, status: advance(s.status, e.status), total: e.total ?? s.total };
     } else if (e.type === "completed") {
-      s = { ...s, status: advance(s.status, e.status), completed: e, total: e.total };
+      s = { ...s, status: advance(s.status, e.status), completed: e, total: e.total ?? s.total };
     }
   }
   return s;

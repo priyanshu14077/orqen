@@ -54,6 +54,11 @@ def leaderboard(tenant_id: UUID, problem_id: UUID) -> str:
     return f"{_t(tenant_id)}:lb:{problem_id}"
 
 
+def watchdog_lock() -> str:
+    """String: held by the one watchdog sweeping right now, so two never race."""
+    return "watchdog:lock"
+
+
 def run_token(token: str) -> str:
     """Hash: per-run sandbox credential and budget. Not tenant-prefixed because the
     proxy only knows the token; the hash itself records the tenant."""
