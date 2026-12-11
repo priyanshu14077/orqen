@@ -81,7 +81,7 @@ flowchart LR
     sbauth(["Supabase Auth<br/>users, sessions, JWTs"])
     llm(["Fake provider today<br/>Anthropic API planned"])
 
-    browser -- "GitHub or email sign-in" --> sbauth
+    browser -- "email sign-in" --> sbauth
     browser -- "same-origin only" --> web
     web -- "Bearer Supabase JWT" --> gw
     admin -- "eval rules" --> gw
@@ -683,7 +683,7 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Python 3.12 (uv downloads it 
    make workers      # orchestrator, executor and grader in one process; restarts on code changes
    ```
 
-4. Sign in through Supabase (GitHub, or an email and password), then call `POST /v1/me` and `POST /v1/submissions` with the access token. `GET /v1/submissions/{id}` shows the result.
+4. Sign in through Supabase with an email and password, then call `POST /v1/me` and `POST /v1/submissions` with the access token. `GET /v1/submissions/{id}` shows the result.
 
 `make help` lists every target.
 
@@ -725,7 +725,7 @@ Delivery is at least once, so every consumer must be idempotent. Redis runs with
 
 Supabase gives Orqen a managed Postgres, user accounts and JWTs on its free tier, plus `pgvector` for later. Orqen uses only those parts. It doesn't use the Data API, Supabase's migration tool or row-level security through Supabase roles.
 
-- **Auth:** Supabase Auth owns sign-up, passwords, GitHub sign-in and sessions. `users.id` equals `auth.users.id`, and a foreign key enforces that, so Orqen never stores a password.
+- **Auth:** Supabase Auth owns sign-up, passwords and sessions. `users.id` equals `auth.users.id`, and a foreign key enforces that, so Orqen never stores a password.
 - **Tokens:** Supabase signs access tokens with an asymmetric key. The gateway fetches the public keys from `/auth/v1/.well-known/jwks.json`, caches them for 10 minutes and fetches again when a token names an unknown key, at most every 30 seconds. It checks the signature, `exp`, `aud = authenticated` and the issuer, and uses `sub` as the user id. It refuses `HS256`, so the legacy shared secret can't sign a token the gateway accepts.
 - **Data API off:** on Supabase, new tables in `public` are granted to the `anon` and `authenticated` roles, which anyone with the project's publishable key can use. Migration `0002` revokes those grants and stops future tables from receiving them.
 - **Two connections:** the app uses the session pooler, which works on IPv4 and keeps session state. Migrations use the direct connection, as Supabase recommends.
@@ -770,7 +770,7 @@ A redelivery after a crash runs the count again and completes the submission. Th
 | Route | Screen | Data |
 |---|---|---|
 | `/` | Public landing page: a replaying judge log, the five stages, the seven verdicts, live problems and leaderboard, pricing and FAQ | `GET /v1/public/arena`, streamed in |
-| `/login` | GitHub sign-in; email sign-in, sign-up and password reset | Supabase Auth |
+| `/login` | Email sign-in, sign-up and password reset | Supabase Auth |
 | `/reset-password` | Set a new password after the reset email | Supabase Auth |
 | `/problems` | Problem set: limits, your best, solved count | `GET /v1/problems` |
 | `/p/:id/submit` | Statement, limits grid, samples, practice leaderboard; prompt editor with Run samples and Submit | `GET /v1/problems/{id}`, `POST /v1/submissions` |
@@ -792,7 +792,7 @@ flowchart LR
     n -- "code exchange, refresh" --> s
 ```
 
-- **Tokens never reach browser JavaScript.** Supabase session cookies are `httpOnly`, `SameSite=Lax` and `Secure` in production. OAuth starts on the server (`/auth/login`), so the PKCE code verifier is an httpOnly cookie too, and the callback exchanges the code server-side. Email sign-in, sign-up and password reset are plain form posts to `/auth/password`, which refuses any other `Origin`. Email links land on `/auth/confirm`, which verifies the token server-side. Error messages never say whether an email is registered.
+- **Tokens never reach browser JavaScript.** Supabase session cookies are `httpOnly`, `SameSite=Lax` and `Secure` in production. Sign-in is email and password only. Sign-in, sign-up and password reset are plain form posts to `/auth/password`, which refuses any other `Origin`. Email links land on `/auth/confirm`, which verifies the token server-side. Error messages never say whether an email is registered.
 - **The browser talks only to its own origin.** `/api/gw/*` forwards to the gateway with the user's access token. It passes only allow-listed method and path pairs and query keys, refuses mutations whose `Origin` isn't the site, requires `application/json`, and caps bodies at 64 kB. The gateway isn't exposed to browsers, so it needs no CORS.
 - **Every layer verifies.** `src/proxy.ts` refreshes the session and redirects signed-out visitors, but it's a convenience: server pages verify the session with `getClaims()` (signature checked against the JWKS), and the gateway verifies the token again and refuses `HS256`.
 - **Content-Security-Policy with a per-request nonce:** scripts run only with the nonce, `connect-src` and `form-action` are `'self'`, `frame-ancestors 'none'`. Fonts are self-hosted at build time. Other headers: HSTS (production), `X-Frame-Options: DENY`, `nosniff`, a strict referrer policy and a locked-down `Permissions-Policy`.
@@ -837,4 +837,4 @@ npm run lint && npm run typecheck && npm test && npm run build
 npm run types                # regenerate src/lib/api/schema.d.ts from openapi.json
 ```
 
-In Supabase, add `http://orqen.localhost:3000/auth/callback` and `http://orqen.localhost:3000/auth/confirm` (and the production equivalents) to **Authentication > URL Configuration > Redirect URLs**.
+In Supabase, add `http://orqen.localhost:3000/auth/confirm` (and the production equivalents) to **Authentication > URL Configuration > Redirect URLs**.
