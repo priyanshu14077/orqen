@@ -32,7 +32,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from orqen_core import streams
+from orqen_core import runs, streams
 from scripts import seed
 from scripts.catalog import CATALOG, MODEL
 
@@ -400,6 +400,71 @@ async def test_plan_limits_come_back_as_402_and_429(
 
     assert (await submit(client, user)).status_code == 202
     assert (await submit(client, user)).status_code == 402
+
+
+async def test_a_submission_must_name_a_model_and_temperature_the_problem_allows(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+
+    async def post(**extra: Any) -> httpx.Response:
+        body = {"problem_id": str(PROBLEM), "mode": "run", "prompt": PROMPT} | extra
+        return await client.post("/v1/submissions", json=body, headers=user.headers)
+
+    wrong_model = await post(model="gpt-4o")
+    assert wrong_model.status_code == 422
+    assert "not allowed" in wrong_model.json()["detail"]
+    assert (await post(temperature=1.5)).status_code == 422
+    assert (await post(problem_id=str(uuid.uuid4()))).status_code == 404
+    async with seeded.begin() as c:
+        await c.execute(
+            text("UPDATE authoring.problems SET max_temperature = 0.3 WHERE id = :p"),
+            {"p": PROBLEM},
+        )
+    try:
+        capped = await post(temperature=0.5)
+        assert capped.status_code == 422
+        assert "capped at 0.3" in capped.json()["detail"]
+        assert (await post(temperature=0.2, model=MODEL)).status_code == 202
+    finally:
+        async with seeded.begin() as c:
+            await c.execute(
+                text("UPDATE authoring.problems SET max_temperature = 1 WHERE id = :p"),
+                {"p": PROBLEM},
+            )
+
+
+async def test_the_proxy_enforces_the_run_tokens_temperature_cap(
+    stack: Stack, seeded: AsyncEngine, test_settings: TestSettings
+) -> None:
+    redis = Redis.from_url(test_settings.test_redis_url)
+    try:
+        token = await runs.mint(
+            redis,
+            runs.RunGrant(
+                tenant_id=TENANT,
+                user_id=uuid.uuid4(),
+                submission_id=uuid.uuid4(),
+                test_case_id=seed.sid("test_case", seed.TENANT, seed.PROBLEM_SLUG, "1"),
+                models=(MODEL,),
+                budget_tokens=1000,
+                max_temperature=0.2,
+            ),
+            ttl_s=60,
+        )
+    finally:
+        await redis.aclose()
+    body = {"model": MODEL, "max_tokens": 100, "messages": [{"role": "user", "content": "{}"}]}
+    async with httpx.AsyncClient(base_url=stack.env["ORQEN_PROXY_URL"]) as proxy:
+        hot = await proxy.post(
+            "/v1/messages", json=body | {"temperature": 0.7}, headers={"x-api-key": token}
+        )
+        assert hot.status_code == 400
+        assert "cap of 0.2" in hot.json()["error"]["message"]
+        ok = await proxy.post(
+            "/v1/messages", json=body | {"temperature": 0.1}, headers={"x-api-key": token}
+        )
+        assert ok.status_code == 200, ok.text
 
 
 async def test_an_idempotency_key_returns_the_first_submission(

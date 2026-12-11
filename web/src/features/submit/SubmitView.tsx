@@ -24,12 +24,12 @@ import { SampleRun } from "./SampleRun";
 import styles from "./SubmitView.module.css";
 
 type Mode = "prompt" | "code";
-type Draft = { prompt: string; code: string; model: string };
+type Draft = { prompt: string; code: string; model: string; temperature: number };
 
-const STARTER: Omit<Draft, "model"> = {
+const STARTER: Pick<Draft, "prompt" | "code"> = {
   prompt:
-    "# system prompt\nYou extract structured fields from messy text.\n\nReturn only a JSON object with the keys the task asks for.\nUse ISO 8601 dates and ISO 4217 currency codes.\nNumbers are plain JSON numbers, without separators or symbols.\n",
-  code: 'from orqen import Agent\n\nagent = Agent(model="claude-haiku-4-5", temperature=0.0)\n\ndef solve(task):\n    return agent.run(task["text"])\n',
+    "# system prompt\nEach message is one task input, as JSON.\nFollow the task statement exactly.\n\nReply with only the JSON object the statement asks for:\nno prose and no code fence.\n",
+  code: 'from orqen import Agent\n\nagent = Agent(model="claude-haiku-4-5", temperature=0.0)\n\ndef solve(task):\n    return agent.run(task)\n',
 };
 
 const REFUSAL: Record<number, [string, string]> = {
@@ -46,7 +46,8 @@ export function SubmitView({ problem, leaderboard }: Props) {
   const router = useRouter();
   const key = `orqen:draft:${problem.problem_id}`;
   const [mode, setMode] = useState<Mode>("prompt");
-  const [draft, setDraft] = useState<Draft>({ ...STARTER, model: problem.limits.models[0] });
+  const { models, max_temperature: maxTemperature } = problem.limits;
+  const [draft, setDraft] = useState<Draft>({ ...STARTER, model: models[0], temperature: 0 });
   const [busy, setBusy] = useState<"run" | "submit" | null>(null);
   const [error, setError] = useState<[string, string] | null>(null);
   const [run, setRun] = useState<Snapshot | null>(null);
@@ -57,10 +58,17 @@ export function SubmitView({ problem, leaderboard }: Props) {
   // Restore, then autosave the draft locally (the server has no drafts yet).
   useEffect(() => {
     const saved = local.get<Draft>(key);
+    if (!saved) return;
+    // The problem's limits may have changed since the draft was saved.
+    const restored = {
+      ...saved,
+      model: models.includes(saved.model) ? saved.model : models[0],
+      temperature: Math.min(Math.max(Number(saved.temperature) || 0, 0), maxTemperature),
+    };
     // Local storage exists only in the browser, so the saved draft loads after hydration.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (saved) setDraft((d) => ({ ...d, ...saved }));
-  }, [key]);
+    setDraft((d) => ({ ...d, ...restored }));
+  }, [key, models, maxTemperature]);
   useEffect(() => {
     const t = setTimeout(() => local.set(key, draft), 400);
     idem.current = null; // an edited draft is a new submission
@@ -79,7 +87,14 @@ export function SubmitView({ problem, leaderboard }: Props) {
       const res = await api<SubmissionAccepted>("v1/submissions", {
         method: "POST",
         idempotencyKey: kind === "submit" ? idem.current : undefined,
-        body: { problem_id: problem.problem_id, mode: kind, kind: "prompt", prompt: draft.prompt, model: draft.model },
+        body: {
+          problem_id: problem.problem_id,
+          mode: kind,
+          kind: "prompt",
+          prompt: draft.prompt,
+          model: draft.model,
+          temperature: draft.temperature,
+        },
       });
       if (!res.ok) {
         setError(REFUSAL[res.status] ? [REFUSAL[res.status][0], `${REFUSAL[res.status][1]} · ${res.detail}`] : [String(res.status || "net"), res.detail]);
@@ -122,6 +137,7 @@ export function SubmitView({ problem, leaderboard }: Props) {
           tokenBudget={problem.limits.token_budget}
           maxSteps={problem.limits.max_steps}
           models={problem.limits.models}
+          temperature={maxTemperature > 0 ? `0 – ${maxTemperature}` : "0 fixed"}
         />
         <div className={styles.body}>
           <Reveal as="section">
@@ -188,11 +204,28 @@ export function SubmitView({ problem, leaderboard }: Props) {
               value={draft.model}
               onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))}
             >
-              {problem.limits.models.map((m) => (
+              {models.map((m) => (
                 <option key={m}>{m}</option>
               ))}
             </select>
           </label>
+          {maxTemperature > 0 && (
+            <label className={styles.dim}>
+              temp{" "}
+              <input
+                className={styles.temperature}
+                type="number"
+                min={0}
+                max={maxTemperature}
+                step={0.1}
+                value={draft.temperature}
+                onChange={(e) => {
+                  const t = Math.min(Math.max(Number(e.target.value) || 0, 0), maxTemperature);
+                  setDraft((d) => ({ ...d, temperature: t }));
+                }}
+              />
+            </label>
+          )}
         </div>
         <div className={styles.editor}>
           <CodeEditor

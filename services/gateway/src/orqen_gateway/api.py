@@ -132,6 +132,7 @@ class SubmissionIn(BaseModel):
     kind: Literal["prompt"] = "prompt"  # code submissions need the sandbox (M3)
     prompt: str = Field(min_length=1, max_length=20_000)
     model: str | None = None
+    temperature: float | None = Field(default=None, ge=0, le=1)
     contest_id: UUID | None = None
 
 
@@ -154,8 +155,30 @@ async def create_submission(
     payload: dict[str, Any] = {"prompt": body.prompt}
     if body.model:
         payload["model"] = body.model
+    if body.temperature is not None:
+        payload["temperature"] = body.temperature
     try:
         async with who.tx(engine) as c:
+            problem = (
+                await c.execute(
+                    text(
+                        "SELECT models_allowed, max_temperature FROM authoring.problems"
+                        " WHERE id = :p"
+                    ),
+                    {"p": body.problem_id},
+                )
+            ).first()
+            if problem is None:
+                raise HTTPException(404, "problem not found")
+            if body.model and body.model not in problem.models_allowed:
+                raise HTTPException(
+                    422,
+                    f"model {body.model!r} is not allowed; pick one of {problem.models_allowed}",
+                )
+            if body.temperature is not None and body.temperature > problem.max_temperature:
+                raise HTTPException(
+                    422, f"temperature is capped at {float(problem.max_temperature):g}"
+                )
             found = await c.execute(
                 text(
                     """

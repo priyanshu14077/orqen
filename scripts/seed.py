@@ -142,8 +142,8 @@ async def seed_tenant(
     and contestants on a free trial. Tests call this for a second tenant to check
     isolation.
 
-    A trial starts when it is first seeded; later runs keep the existing row, so a
-    contestant whose trial has ended needs a new subscription, not a reseed.
+    A trial starts when it is first seeded. A later run keeps a running trial as it is
+    and starts a fresh one when it has ended, so reseeding revives the dev accounts.
     """
     trial_start = datetime.now(UTC)
     tenant_id = sid("tenant", slug)
@@ -152,23 +152,39 @@ async def seed_tenant(
     admin_id = await add_member(conn, auth, tenant_id, admin_email, Role.ADMIN, platform_owner)
     for email in contestant_emails:
         user_id = await add_member(conn, auth, tenant_id, email, Role.CONTESTANT)
-        await insert(
-            conn,
-            "billing.subscriptions",
-            {
-                "id": sid("subscription", slug, email),
-                "tenant_id": tenant_id,
-                "user_id": user_id,
-                "plan_id": "free_trial",
-                "status": "trialing",
-                "current_period_start": trial_start,
-                "current_period_end": trial_start + timedelta(days=7),
-            },
-        )
+        await renew_trial(conn, sid("subscription", slug, email), tenant_id, user_id, trial_start)
 
     for spec in problems or [STARTER]:
         await add_problem(conn, tenant_id, slug, admin_id, spec)
     return tenant_id
+
+
+async def renew_trial(
+    conn: AsyncConnection, sub_id: UUID, tenant_id: UUID, user_id: UUID, start: datetime
+) -> None:
+    """The seeded contestant's own subscription row: created, or restarted once it ended."""
+    await conn.execute(
+        text(
+            """
+            INSERT INTO billing.subscriptions (id, tenant_id, user_id, plan_id, status,
+                current_period_start, current_period_end)
+            VALUES (:id, :t, :u, 'free_trial', 'trialing', :start, :end)
+            ON CONFLICT (id) DO UPDATE
+                SET status = 'trialing',
+                    current_period_start = EXCLUDED.current_period_start,
+                    current_period_end = EXCLUDED.current_period_end,
+                    updated_at = now()
+                WHERE billing.subscriptions.current_period_end <= now()
+            """
+        ),
+        {
+            "id": sub_id,
+            "t": tenant_id,
+            "u": user_id,
+            "start": start,
+            "end": start + timedelta(days=7),
+        },
+    )
 
 
 async def add_problem(

@@ -33,6 +33,8 @@ class Limits(BaseModel):
     token_budget: int
     max_steps: int
     models: list[str]
+    max_temperature: float
+    max_output_tokens: int
 
 
 class Category(BaseModel):
@@ -99,7 +101,8 @@ class Snapshot(SubmissionRow):
 PROBLEM_COLUMNS = """
     p.id, p.slug, p.title, p.category, p.difficulty, p.skills, p.kinds,
     p.time_limit_ms, p.mem_limit_mb,
-    p.token_budget_per_test, p.max_steps, p.models_allowed,
+    p.token_budget_per_test, p.max_steps, p.models_allowed, p.max_temperature,
+    p.max_output_tokens,
     (SELECT b.best_score FROM competition.practice_bests b
      WHERE b.problem_id = p.id AND b.user_id = :me) AS my_best,
     (SELECT count(*) FROM competition.practice_bests b
@@ -122,6 +125,8 @@ def summary(row: Any) -> dict[str, Any]:
             token_budget=row.token_budget_per_test,
             max_steps=row.max_steps,
             models=row.models_allowed,
+            max_temperature=float(row.max_temperature),
+            max_output_tokens=row.max_output_tokens,
         ),
         "my_best": float(row.my_best) if row.my_best is not None else None,
         "solved_by": row.solved_by,

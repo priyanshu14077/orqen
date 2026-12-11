@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -27,11 +27,14 @@ from orqen_core.db import DbRole, tenant_tx
 from orqen_core.logging import get_logger
 from orqen_core.models import GradingMsg, SubmissionStatus, TestCaseMsg, Verdict
 from orqen_core.runs import RunGrant
+from orqen_harness.adapter import ToolSpec
 from orqen_harness.protocol import Result, ResultStatus, Task
 from orqen_workers import events
 from orqen_workers.consumer import Fields, Poison, queue_wait_ms
 
 log = get_logger(__name__)
+
+TOOLS = TypeAdapter(list[ToolSpec])
 
 MAX_ATTEMPTS = 3
 TOKEN_GRACE_S = 60
@@ -92,8 +95,16 @@ async def run_harness(task: Task, timeout_s: float) -> Outcome:
 
 
 def pick_model(payload: dict[str, Any], allowed: list[str]) -> str:
+    """The gateway refuses a model the problem doesn't allow; this guards older rows."""
     wanted = payload.get("model")
     return wanted if wanted in allowed else allowed[0]
+
+
+def pick_temperature(payload: dict[str, Any], cap: float) -> float:
+    wanted = payload.get("temperature")
+    if not isinstance(wanted, int | float) or isinstance(wanted, bool):
+        return 0.0
+    return min(max(float(wanted), 0.0), cap)
 
 
 class Executor:
@@ -111,7 +122,8 @@ class Executor:
                     text(
                         """
                         SELECT s.status, s.user_id, s.payload, p.models_allowed, p.max_steps,
-                               p.token_budget_per_test, p.time_limit_ms, tc.input,
+                               p.token_budget_per_test, p.time_limit_ms, p.max_temperature,
+                               p.max_output_tokens, p.tools_spec, tc.input,
                                tc.ordinal, tc.is_sample,
                                EXISTS (SELECT FROM judging.test_results r
                                        WHERE r.submission_id = s.id
@@ -131,6 +143,11 @@ class Executor:
         if row.done or row.status != SubmissionStatus.RUNNING:
             return
 
+        try:
+            tools = TOOLS.validate_python(row.tools_spec)
+        except ValidationError as exc:
+            raise Poison(f"problem tools_spec is invalid: {exc.error_count()} errors") from exc
+        max_temperature = float(row.max_temperature)
         grant = RunGrant(
             tenant_id=msg.tenant_id,
             user_id=row.user_id,
@@ -138,6 +155,8 @@ class Executor:
             test_case_id=msg.test_case_id,
             models=tuple(row.models_allowed),
             budget_tokens=row.token_budget_per_test,
+            max_temperature=max_temperature,
+            max_output_tokens=row.max_output_tokens,
         )
         timeout_s = row.time_limit_ms / 1000
         token = await runs.mint(self.redis, grant, ttl_s=int(timeout_s) + TOKEN_GRACE_S)
@@ -148,6 +167,9 @@ class Executor:
             system=row.payload.get("prompt", ""),
             input=row.input,
             max_steps=row.max_steps,
+            max_tokens=row.max_output_tokens,
+            temperature=pick_temperature(row.payload, max_temperature),
+            tools=tools,
         )
         started = time.monotonic()
         try:

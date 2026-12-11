@@ -68,6 +68,35 @@ async def test_seed_is_idempotent(seeded: AsyncEngine) -> None:
     assert await counts(seeded) == before
 
 
+async def test_reseeding_restarts_an_ended_trial_and_keeps_a_running_one(
+    seeded: AsyncEngine,
+) -> None:
+    alice = seed.sid("subscription", seed.TENANT, "alice@orqen.test")
+    bob = seed.sid("subscription", seed.TENANT, "bob@orqen.test")
+    period = "SELECT current_period_start FROM billing.subscriptions WHERE id = :id"
+    async with seeded.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE billing.subscriptions SET current_period_start = now() - interval '9 days',"
+                " current_period_end = now() - interval '2 days' WHERE id = :id"
+            ),
+            {"id": alice},
+        )
+        bob_before = (await conn.execute(text(period), {"id": bob})).scalar_one()
+        await seed_all(conn)
+        renewed = (
+            await conn.execute(
+                text(
+                    "SELECT status, current_period_end > now() FROM billing.subscriptions"
+                    " WHERE id = :id"
+                ),
+                {"id": alice},
+            )
+        ).one()
+        assert tuple(renewed) == ("trialing", True)
+        assert (await conn.execute(text(period), {"id": bob})).scalar_one() == bob_before
+
+
 async def test_a_test_case_cannot_point_at_another_tenants_problem(seeded: AsyncEngine) -> None:
     """The composite (tenant_id, problem_id) foreign key, not app code, stops this."""
     with pytest.raises(IntegrityError, match="foreign key"):

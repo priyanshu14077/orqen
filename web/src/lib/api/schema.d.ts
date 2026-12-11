@@ -306,6 +306,10 @@ export interface components {
             max_steps: number;
             /** Models */
             models: string[];
+            /** Max Temperature */
+            max_temperature: number;
+            /** Max Output Tokens */
+            max_output_tokens: number;
         };
         /** MeOut */
         MeOut: {
@@ -480,6 +484,8 @@ export interface components {
             prompt: string;
             /** Model */
             model?: string | null;
+            /** Temperature */
+            temperature?: number | null;
             /** Contest Id */
             contest_id?: string | null;
         };

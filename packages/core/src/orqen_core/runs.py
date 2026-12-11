@@ -1,9 +1,10 @@
 """Run tokens: the only credential a sandbox holds.
 
 The executor mints a token for one test run and passes it to the harness. The proxy
-looks the token up to learn whose run it is, which models it may call and how many
-tokens it may spend. The token expires shortly after the problem's time limit and is
-revoked as soon as the run ends.
+looks the token up to learn whose run it is, which models it may call, how many
+tokens it may spend, and the problem's caps on temperature and output per call. The
+token expires shortly after the problem's time limit and is revoked as soon as the
+run ends.
 """
 
 import secrets
@@ -24,6 +25,8 @@ class RunGrant:
     models: tuple[str, ...]
     budget_tokens: int
     used_tokens: int = 0
+    max_temperature: float = 1.0
+    max_output_tokens: int = 1024
 
     @property
     def remaining_tokens(self) -> int:
@@ -47,6 +50,8 @@ async def mint(redis: Redis, grant: RunGrant, ttl_s: int) -> str:
             "models": ",".join(grant.models),
             "budget_tokens": grant.budget_tokens,
             "used_tokens": grant.used_tokens,
+            "max_temperature": grant.max_temperature,
+            "max_output_tokens": grant.max_output_tokens,
         },
     )
     await redis.expire(key, ttl_s)
@@ -66,6 +71,8 @@ async def load(redis: Redis, token: str) -> RunGrant | None:
         models=tuple(f["models"].split(",")),
         budget_tokens=int(f["budget_tokens"]),
         used_tokens=int(f["used_tokens"]),
+        max_temperature=float(f.get("max_temperature", 1.0)),
+        max_output_tokens=int(f.get("max_output_tokens", 1024)),
     )
 
 

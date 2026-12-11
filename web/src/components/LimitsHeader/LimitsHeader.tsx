@@ -19,7 +19,7 @@ export function LimitsHeader(p: LimitsProps) {
     ["token budget", `${int(p.tokenBudget)} / test`],
     ["max steps", String(p.maxSteps)],
     ["models", p.models.join(" · ")],
-    ["temperature", p.temperature ?? "0.0 fixed"],
+    ["temperature", p.temperature ?? "0 fixed"],
   ];
   return (
     <dl className={styles.grid}>
