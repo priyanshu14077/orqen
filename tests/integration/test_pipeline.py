@@ -190,6 +190,14 @@ async def cleanup(seeded: AsyncEngine) -> AsyncIterator[None]:
             await c.execute(text(f"DELETE FROM {table} WHERE user_id IN ({who})"))
         await c.execute(text(f"DELETE FROM identity.users WHERE id IN ({who})"))
         await c.execute(text("DELETE FROM auth.users WHERE email LIKE '%@e2e.test'"))
+        # The rule tests save versions on seeded problems; put the seed's back.
+        await c.execute(text("DELETE FROM authoring.eval_rules WHERE version > 1"))
+        await c.execute(
+            text(
+                "UPDATE authoring.eval_rules SET status = 'active',"
+                " calibration_agreement = NULL, calibrated_at = NULL WHERE version = 1"
+            )
+        )
 
 
 @dataclass
@@ -609,3 +617,103 @@ async def test_the_public_arena_shows_handles_and_never_emails(
     assert body["ranked_agents"] >= 1
     assert body["leaders"] and body["leaders"][0]["rank"] == 1
     assert "@" not in resp.text
+
+
+# Eval-rule versions ------------------------------------------------------------------
+
+OWNER = seed.sid("user", seed.OWNER)
+
+
+def owner_headers(stack: Stack) -> dict[str, str]:
+    return {"Authorization": f"Bearer {stack.token(OWNER, seed.OWNER)}"}
+
+
+async def test_contestants_cannot_see_or_change_rules(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    assert (
+        await client.get(f"/v1/problems/{PROBLEM}/rules", headers=user.headers)
+    ).status_code == 403
+    saved = await client.post(
+        f"/v1/problems/{PROBLEM}/rules",
+        json={"spec": seed.EVAL_RULE_V1},
+        headers=user.headers,
+    )
+    assert saved.status_code == 403
+
+
+async def test_a_rule_is_saved_calibrated_then_activated(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    h = owner_headers(stack)
+    base = f"/v1/problems/{PROBLEM}/rules"
+    listed = (await client.get(base, headers=h)).json()
+    assert [v["status"] for v in listed["versions"]][-1] == "active"
+    active_before = next(v["version"] for v in listed["versions"] if v["status"] == "active")
+
+    # A rule that only checks for the keys passes garbage: calibration catches it.
+    lax = {
+        "grading": {
+            "gates": [
+                {
+                    "type": "json_schema",
+                    "schema": {
+                        "type": "object",
+                        "required": ["vendor", "date", "total", "currency"],
+                    },
+                }
+            ],
+            "judge": None,
+        }
+    }
+    saved = await client.post(base, json={"spec": lax, "note": "keys only"}, headers=h)
+    assert saved.status_code == 201, saved.text
+    lax_v = saved.json()["version"]
+    assert saved.json()["status"] == "draft" and saved.json()["author"]
+    blocked = await client.post(f"{base}/{lax_v}/activate", headers=h)
+    assert blocked.status_code == 409 and "calibrate" in blocked.json()["detail"]
+    cal = (await client.post(f"{base}/{lax_v}/calibrate", headers=h)).json()
+    assert not cal["passed"] and cal["confusion"]["pf"] > 0
+    assert any(m["answer"] == "all-wrong" for m in cal["misses"])
+    assert (await client.post(f"{base}/{lax_v}/activate", headers=h)).status_code == 409
+
+    # The seed rule, saved again, calibrates cleanly and replaces the active version.
+    strict = await client.post(
+        base, json={"spec": seed.EVAL_RULE_V1, "note": "same gates"}, headers=h
+    )
+    v = strict.json()["version"]
+    cal = (await client.post(f"{base}/{v}/calibrate", headers=h)).json()
+    assert cal["passed"] and cal["agreement"] == 1.0 and cal["misses"] == []
+    page = await client.post(f"{base}/{v}/activate", headers=h)
+    assert page.status_code == 200, page.text
+    statuses = {x["version"]: x["status"] for x in page.json()["versions"]}
+    assert statuses[v] == "active" and statuses[active_before] == "retired"
+
+    # New submissions are judged under the new version.
+    user = await sign_up(stack, seeded, client)
+    sid = (await submit(client, user, mode="run")).json()["submission_id"]
+    async with seeded.connect() as c:
+        pinned = (
+            await c.execute(
+                text(
+                    "SELECT r.version FROM judging.submissions s"
+                    " JOIN authoring.eval_rules r ON r.id = s.eval_rule_id WHERE s.id = :s"
+                ),
+                {"s": sid},
+            )
+        ).scalar_one()
+    assert pinned == v
+
+
+async def test_a_rule_the_grader_cannot_run_is_refused(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    h = owner_headers(stack)
+    base = f"/v1/problems/{PROBLEM}/rules"
+    judge = {"grading": {"gates": [{"type": "json_schema", "schema": {}}], "judge": {"model": "x"}}}
+    assert (await client.post(base, json={"spec": judge}, headers=h)).status_code == 422
+    regex = {"grading": {"gates": [{"type": "regex", "pattern": "x"}]}}
+    assert (await client.post(base, json={"spec": regex}, headers=h)).status_code == 422
+    no_fields = {"grading": {"gates": [{"type": "json_fields"}]}}
+    assert (await client.post(base, json={"spec": no_fields}, headers=h)).status_code == 422

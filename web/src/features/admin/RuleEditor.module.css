@@ -82,3 +82,21 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+.versionPicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.versionButton {
+  padding: 2px 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--fg-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.versionButton[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--fg-bright);
+  border-color: var(--fg-bright);
+}

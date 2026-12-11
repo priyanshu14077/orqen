@@ -16,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { key: "contest", label: "contest", href: "/c/round-1/standings", match: "^/c/" },
   ];
   if (me.role === "admin") {
-    tabs.push({ key: "admin", label: "admin", href: "/admin/rules/invoice-extractor", match: "^/admin" });
+    tabs.push({ key: "admin", label: "admin", href: "/admin/rules", match: "^/admin" });
   }
   return (
     <div className={styles.shell}>

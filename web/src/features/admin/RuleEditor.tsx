@@ -1,110 +1,143 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
-import { AgreementMeter, Button, Field, Input, Notice, Select, SegmentedToggle, TextArea, VersionList } from "@/components";
+import { AgreementMeter, Button, Field, Input, Notice, SegmentedToggle, TextArea, VersionList } from "@/components";
 import type { RuleVersion } from "@/components/VersionList/VersionList";
+import type { Calibration, RulesPage, RuleVersionOut } from "@/lib/api/types";
+import { api } from "@/lib/client/api";
 
 import styles from "./RuleEditor.module.css";
 
-type JudgeType = "exact" | "gates" | "llm-rubric";
+const STATUS: Record<RuleVersionOut["status"], RuleVersion["status"]> = {
+  draft: "draft",
+  active: "active",
+  retired: "superseded",
+};
 
-const THRESHOLD = 0.9;
-const RUBRIC = `PASS when every check holds:
-- the output is a JSON object with vendor, date, total and currency;
-- date and currency equal the expected values exactly;
-- total is within 0.01 of the expected total.
-FAIL otherwise. Ignore key order and whitespace.`;
+const ANSWERS: Record<Calibration["misses"][number]["answer"], string> = {
+  reference: "the expected answer",
+  empty: "an empty object",
+  text: "plain text",
+  "all-wrong": "every field wrong",
+};
 
-const HISTORY: RuleVersion[] = [
-  { version: 1, status: "active", kappa: 0.94, author: "owner", sha: "5e1f0c2", createdAt: "2026-11-10", note: "json_schema + json_fields + numeric_tolerance gates" },
-];
+function pretty(spec: unknown): string {
+  return JSON.stringify(spec, null, 2);
+}
 
 /**
- * Eval-rule editor (route /admin/rules/:id), on sample data until rule versioning ships
- * (M6). Saved versions are immutable; editing builds a new draft, any edit makes the
- * calibration stale, and "Activate" stays locked until a fresh run clears κ ≥ 0.90.
- * The server re-checks both on activation; this gate only explains the state.
+ * Eval-rule editor (route /admin/rules/:slug). Saved versions never change: editing
+ * the JSON and saving creates version N+1 as a draft. A draft is activated only after
+ * calibration against the problem's own tests reaches the threshold; the server checks
+ * that again on activation, so this screen only explains the state.
  */
-export function RuleEditor({ ruleName }: { ruleName: string }) {
-  const [judge, setJudge] = useState<JudgeType>("gates");
-  const [rubric, setRubric] = useState(RUBRIC);
-  const [kappa, setKappa] = useState(0.86);
-  const [stale, setStale] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [activated, setActivated] = useState(false);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearInterval(timer.current);
-  }, []);
+export function RuleEditor({ initial }: { initial: RulesPage }) {
+  const [page, setPage] = useState(initial);
+  const active = page.versions.find((v) => v.status === "active") ?? page.versions[0];
+  const [selected, setSelected] = useState(active.version);
+  const current = page.versions.find((v) => v.version === selected) ?? active;
+  const [text, setText] = useState(pretty(current.spec));
+  const [note, setNote] = useState("");
+  const [calibration, setCalibration] = useState<Calibration | null>(null);
+  const [busy, setBusy] = useState<"save" | "calibrate" | "activate" | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const touch = () => {
-    setStale(true);
-    setActivated(false);
-  };
-  const ok = kappa >= THRESHOLD && !stale && progress === null;
+  const edited = text.trim() !== pretty(current.spec).trim();
+  const parsed = useMemo(() => {
+    try {
+      return { ok: true as const, spec: JSON.parse(text) as unknown };
+    } catch (e) {
+      return { ok: false as const, error: (e as Error).message };
+    }
+  }, [text]);
 
-  const calibrate = () => {
-    if (progress !== null) return;
-    const from = kappa;
-    const to = 0.93;
-    let k = 0;
-    setProgress(0);
-    timer.current = setInterval(() => {
-      k += 8;
-      if (k >= 200) {
-        clearInterval(timer.current!);
-        setKappa(to);
-        setProgress(null);
-        setStale(false);
-      } else {
-        setProgress(k);
-        setKappa(from + ((to - from) * k) / 200 + Math.sin(k) * 0.01);
-      }
-    }, 60);
+  const base = `v1/problems/${page.problem_id}/rules`;
+  const agreement = calibration?.version === current.version ? calibration.agreement : current.agreement;
+  const canActivate =
+    current.status === "draft" && !edited && agreement !== null && agreement >= page.threshold && busy === null;
+
+  const pick = (v: RuleVersionOut) => {
+    setSelected(v.version);
+    setText(pretty(v.spec));
+    setCalibration(null);
+    setError(null);
   };
 
-  const versions: RuleVersion[] = useMemo(
-    () => [
-      {
-        version: 2,
-        status: activated ? "active" : "draft",
-        kappa: stale ? null : kappa,
-        author: "you",
-        createdAt: activated ? new Date().toISOString().slice(0, 16).replace("T", " ") : "unsaved",
-        note: "accept totals within 0.01; ignore key order",
-        sha: activated ? "c04be19" : undefined,
-      },
-      ...HISTORY.map((v) => (activated ? { ...v, status: "superseded" as const } : v)),
-    ],
-    [activated, kappa, stale],
-  );
-  const cm = kappa >= THRESHOLD ? { pp: 118, pf: 3, fp: 4, ff: 75 } : { pp: 111, pf: 8, fp: 8, ff: 73 };
-  const gate = activated
-    ? "v2 activated · v1 kept read-only"
-    : progress !== null
-      ? "calibration running"
-      : stale
-        ? "locked · calibration is stale"
-        : kappa < THRESHOLD
-          ? `locked · κ ${kappa.toFixed(2)} < ${THRESHOLD.toFixed(2)}`
-          : "calibration passed";
+  const fail = (status: number, detail: string) => setError(`${status || "net"} · ${detail}`);
+
+  const save = async () => {
+    if (!parsed.ok) return;
+    setBusy("save");
+    setError(null);
+    const res = await api<RuleVersionOut>(base, { method: "POST", body: { spec: parsed.spec, note } });
+    setBusy(null);
+    if (!res.ok) return fail(res.status, res.detail);
+    setPage((p) => ({ ...p, versions: [res.data, ...p.versions] }));
+    setSelected(res.data.version);
+    setText(pretty(res.data.spec));
+    setNote("");
+    setCalibration(null);
+  };
+
+  const calibrate = async () => {
+    setBusy("calibrate");
+    setError(null);
+    const res = await api<Calibration>(`${base}/${current.version}/calibrate`, { method: "POST", body: {} });
+    setBusy(null);
+    if (!res.ok) return fail(res.status, res.detail);
+    setCalibration(res.data);
+    setPage((p) => ({
+      ...p,
+      versions: p.versions.map((v) =>
+        v.version === res.data.version ? { ...v, agreement: res.data.agreement, calibrated_at: new Date().toISOString() } : v,
+      ),
+    }));
+  };
+
+  const activate = async () => {
+    setBusy("activate");
+    setError(null);
+    const res = await api<RulesPage>(`${base}/${current.version}/activate`, { method: "POST", body: {} });
+    setBusy(null);
+    if (!res.ok) return fail(res.status, res.detail);
+    setPage(res.data);
+  };
+
+  const gate =
+    current.status === "active"
+      ? `v${current.version} is active`
+      : current.status === "retired"
+        ? `v${current.version} is retired · save it again to reuse it`
+        : edited
+          ? "edited · save a new draft to calibrate it"
+          : agreement === null
+            ? "locked · not calibrated yet"
+            : agreement < page.threshold
+              ? `locked · ${agreement.toFixed(2)} < ${page.threshold.toFixed(2)}`
+              : "calibration passed";
+
+  const cm = calibration?.version === current.version ? calibration.confusion : null;
+  const history: RuleVersion[] = page.versions.map((v) => ({
+    version: v.version,
+    status: STATUS[v.status],
+    kappa: v.agreement,
+    author: v.author ?? "—",
+    createdAt: v.created_at.slice(0, 16).replace("T", " "),
+    note: v.note || "—",
+  }));
 
   return (
     <div className={styles.view}>
       <div className={styles.grid}>
-        <div className={styles.full}>
-          <Notice tone="preview" tag="preview">
-            sample data · rule versions and calibration arrive with the LLM judge (M6)
-          </Notice>
-        </div>
         <div className={styles.col}>
           <div>
             <div className={styles.dim}>admin / eval rules</div>
             <h1 className={styles.title}>
-              er/{ruleName} <span className={styles.dim}>· editing</span> v2 <span className={styles.dim}>draft</span>
+              er/{page.slug} <span className={styles.dim}>·</span> v{current.version}{" "}
+              <span className={styles.dim}>{current.status}</span>
             </h1>
-            <div className={styles.dim}>based on v1 · applies to every test of {ruleName}</div>
+            <div className={styles.dim}>applies to every test of {page.title}</div>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <span className={styles.dim}>judge type</span>
@@ -112,85 +145,110 @@ export function RuleEditor({ ruleName }: { ruleName: string }) {
               label="judge type"
               tone="soft"
               size="lg"
-              value={judge}
-              onChange={(v) => {
-                setJudge(v);
-                touch();
-              }}
+              value="gates"
+              onChange={() => undefined}
               options={[
-                { value: "exact", label: "exact match" },
                 { value: "gates", label: "deterministic gates" },
-                { value: "llm-rubric", label: "llm rubric" },
+                { value: "llm-rubric", label: "llm rubric · M6", disabled: true },
               ]}
             />
           </div>
-          <Field label="rubric">
-            <TextArea rows={7} value={rubric} onChange={(e) => (setRubric(e.target.value), touch())} />
+          <Field
+            label="rule (JSON)"
+            hint="gates: json_schema · json_fields · numeric_tolerance · set_equal; pass_threshold from 0 to 1"
+          >
+            <TextArea rows={14} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
           </Field>
-          <div className={styles.four}>
-            <Field label="judge model">
-              <Select onChange={touch} defaultValue="claude-haiku-4-5">
-                <option>claude-haiku-4-5</option>
-              </Select>
-            </Field>
-            <Field label="samples / item">
-              <Input defaultValue="3" inputMode="numeric" onChange={touch} />
-            </Field>
-            <Field label="aggregation">
-              <Select onChange={touch} defaultValue="majority">
-                <option>majority</option>
-                <option>unanimous</option>
-                <option>mean ≥ thr</option>
-              </Select>
-            </Field>
-            <Field label="judge temp">
-              <Input defaultValue="0.0" inputMode="decimal" onChange={touch} />
-            </Field>
-          </div>
+          {!parsed.ok && (
+            <Notice tone="error" tag="json">
+              {parsed.error}
+            </Notice>
+          )}
           <Field label="change note" hint="stored with the version, cannot be edited later">
-            <Input defaultValue="accept totals within 0.01; ignore key order" />
+            <Input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
           </Field>
           <div className={styles.actions}>
-            <Button size="lg">Save draft</Button>
-            <Button size="lg" variant={ok && !activated ? "success" : "ghost"} disabled={!ok || activated} onClick={() => setActivated(true)}>
-              {activated ? "v2 active" : "Activate v2"}
+            <Button size="lg" onClick={() => void save()} disabled={!edited || !parsed.ok || busy !== null}>
+              {busy === "save" ? "Saving…" : `Save as v${Math.max(...page.versions.map((v) => v.version)) + 1}`}
             </Button>
-            <span style={{ color: activated || ok ? "var(--verdict-pass)" : "var(--fg-dim)" }} aria-live="polite">
+            <Button size="lg" variant={canActivate ? "success" : "ghost"} disabled={!canActivate} onClick={() => void activate()}>
+              {busy === "activate" ? "Activating…" : `Activate v${current.version}`}
+            </Button>
+            <span style={{ color: canActivate || current.status === "active" ? "var(--verdict-pass)" : "var(--fg-dim)" }} aria-live="polite">
               {gate}
             </span>
           </div>
+          {error && (
+            <Notice tone="error" tag="api">
+              {error}
+            </Notice>
+          )}
         </div>
         <div className={styles.colWide}>
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <AgreementMeter
-              kappa={kappa}
-              threshold={THRESHOLD}
-              stale={stale}
-              caption={progress !== null ? `scoring transcripts ${progress}/200 …` : "n = 200 labeled transcripts · 3 annotators"}
+              kappa={agreement ?? 0}
+              threshold={page.threshold}
+              stale={agreement === null || edited}
+              symbol="agreement"
+              against="vs reference answers and canaries"
+              caption={
+                busy === "calibrate"
+                  ? "grading every test's reference answer and three canaries …"
+                  : calibration?.version === current.version
+                    ? `n = ${calibration.n} verdicts · ${calibration.misses.length} wrong`
+                    : current.calibrated_at
+                      ? `calibrated ${current.calibrated_at.slice(0, 16).replace("T", " ")}`
+                      : "not calibrated"
+              }
             />
-            <div className={styles.matrix} role="table" aria-label="confusion matrix">
-              <span />
-              <span className={`${styles.dim} ${styles.num}`}>human pass</span>
-              <span className={`${styles.dim} ${styles.num}`}>human fail</span>
-              <span className={styles.dim}>rule pass</span>
-              <span className={styles.num}>{cm.pp}</span>
-              <span className={styles.num} style={{ color: "var(--verdict-fail)" }}>{cm.pf}</span>
-              <span className={styles.dim}>rule fail</span>
-              <span className={styles.num} style={{ color: "var(--verdict-fail)" }}>{cm.fp}</span>
-              <span className={styles.num}>{cm.ff}</span>
-            </div>
+            {cm && (
+              <div className={styles.matrix} role="table" aria-label="confusion matrix">
+                <span />
+                <span className={`${styles.dim} ${styles.num}`}>should pass</span>
+                <span className={`${styles.dim} ${styles.num}`}>should fail</span>
+                <span className={styles.dim}>rule pass</span>
+                <span className={styles.num}>{cm.pp}</span>
+                <span className={styles.num} style={{ color: cm.pf ? "var(--verdict-fail)" : undefined }}>{cm.pf}</span>
+                <span className={styles.dim}>rule fail</span>
+                <span className={styles.num} style={{ color: cm.fp ? "var(--verdict-fail)" : undefined }}>{cm.fp}</span>
+                <span className={styles.num}>{cm.ff}</span>
+              </div>
+            )}
+            {calibration?.version === current.version && calibration.misses.length > 0 && (
+              <ul className={styles.dim} style={{ margin: 0, paddingLeft: 18 }}>
+                {calibration.misses.slice(0, 6).map((m, i) => (
+                  <li key={i}>
+                    test {m.test}: {ANSWERS[m.answer]} got {m.got}, should {m.expected === "PASS" ? "pass" : "fail"}
+                  </li>
+                ))}
+              </ul>
+            )}
             <div>
-              <Button size="lg" onClick={calibrate} disabled={progress !== null}>
-                {progress !== null ? "Calibrating…" : "Run calibration"}
+              <Button size="lg" onClick={() => void calibrate()} disabled={busy !== null || edited}>
+                {busy === "calibrate" ? "Calibrating…" : `Calibrate v${current.version}`}
               </Button>
             </div>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div className={styles.versionsHead}>
-              <span>version history</span>
-              <span>published versions are immutable</span>
+              <span>version history · select one to view or build on</span>
+              <span>saved versions are immutable</span>
             </div>
-            <VersionList versions={versions} />
+            <div className={styles.versionPicker}>
+              {page.versions.map((v) => (
+                <button
+                  key={v.version}
+                  type="button"
+                  className={styles.versionButton}
+                  aria-pressed={v.version === current.version}
+                  onClick={() => pick(v)}
+                >
+                  v{v.version}
+                </button>
+              ))}
+            </div>
+            <VersionList versions={history} />
           </div>
         </div>
       </div>

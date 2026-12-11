@@ -1,5 +1,8 @@
 """Deterministic grading: run an eval rule's gates against one output.
 
+The grader worker scores test outputs with it, and the gateway calibrates a rule with
+it before the rule may be activated, so it lives in core.
+
 A test's score is the share of gates that pass, and the test passes when that share
 reaches the rule's `pass_threshold`. LLM judging (`judge`) arrives in M6.
 

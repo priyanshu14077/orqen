@@ -2,8 +2,8 @@ from typing import Any
 
 import pytest
 
+from orqen_core.grading import UnsupportedRule, grade
 from orqen_core.models import Verdict
-from orqen_workers.grading import UnsupportedRule, grade
 from scripts.seed import EVAL_RULE_V1
 
 EXPECTED = {"vendor": "Hooli", "date": "2026-08-19", "total": 64.2, "currency": "AUD"}

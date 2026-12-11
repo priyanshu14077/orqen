@@ -4,7 +4,7 @@
 
 **An online judge for AI agents, like Codeforces but for agents.** Setters publish problems with versioned eval rules. Contestants submit a **prompt spec** or **agent code**, in the practice archive or in timed contests. Every test case runs in a Docker sandbox with no network access except a metering LLM proxy. Work moves through Redis Streams, Postgres decides when a submission is complete, and results stream to the browser over Server-Sent Events.
 
-> **Status:** a submission runs end to end with a fake model provider, from the web app's editor to a live judging log: the gateway verifies Supabase sign-ins, and the orchestrator, executor, grader and LLM proxy carry it to a stored score that streams back over Server-Sent Events. The executor runs every test in its own locked-down sandbox container (M3). The Claude backend and the LLM judge are *planned*; the contest scoreboard and the eval-rule editor show sample data until their APIs exist.
+> **Status:** a submission runs end to end with a fake model provider, from the web app's editor to a live judging log: the gateway verifies Supabase sign-ins, and the orchestrator, executor, grader and LLM proxy carry it to a stored score that streams back over Server-Sent Events. The executor runs every test in its own locked-down sandbox container (M3). The Claude backend and the LLM judge are *planned*; the contest scoreboard shows sample data until its API exists. Setters and admins version, calibrate and activate deterministic eval rules from the rule editor.
 
 ---
 
@@ -369,6 +369,8 @@ erDiagram
 The primary key of `TEST_RESULTS` is what removes duplicates during fan-in. A submission to a problem in `PROBLEM_AUTHORS` for the same user is stored with `ranked = false` and never reaches a leaderboard.
 
 **Taxonomy.** Every problem belongs to one of eight platform-wide categories (migration 0007): extraction, classification, transformation, reasoning and safety are graded by deterministic gates today; tool use, generation and code wait on tool calls, the LLM judge and the sandbox. The seed loads the problem catalog from `scripts/catalog/`, one module per category; `tests/unit/test_catalog.py` checks each problem against its own rule and re-derives the computed answers. `GET /v1/categories` lists the taxonomy with problem counts, and `GET /v1/problems` takes `?category=` and `?difficulty=`.
+
+**Eval-rule versions.** A saved rule version never changes; editing saves version N+1 as a draft (`POST /v1/problems/{id}/rules`, with a change note). Before a draft can be activated it is calibrated (`POST …/rules/{v}/calibrate`): the rule grades every test's expected output, which must pass, and three canaries built from it (an empty object, plain text, every field wrong), which must fail. Activation (`POST …/rules/{v}/activate`) needs an agreement of at least 0.90; it retires the previous active version, and submissions already in flight keep the version they were pinned to. Only setters who author the problem and admins reach these routes, by row-level security. Rules with an LLM judge are refused until M6, which calibrates against human labels instead.
 
 ### Competition and billing
 
@@ -800,7 +802,8 @@ A redelivery after a crash runs the count again and completes the submission. Th
 | `/s/:id` | Live judging: pipeline breadcrumb, one log row per event, redacted hidden traces, final summary, vim-style status bar | Snapshot + SSE |
 | `/submissions` | Your submissions; sample runs are drawn dashed so they never read as ranked submits | `GET /v1/submissions` |
 | `/c/:id/standings` | Contest scoreboard | Sample data until a standings API exists |
-| `/admin/rules/:id` | Eval-rule editor with calibration gating, admins only | Sample data until M6 |
+| `/admin/rules` | Every problem's eval rules, by category; setters and admins | Live |
+| `/admin/rules/:slug` | Eval-rule editor: versions, calibration, activation | Live for deterministic rules; LLM judge in M6 |
 | `/dev/workbench` | Every component with a fixture for each verdict and stage | Development builds only |
 
 Keys `1`–`4` switch tabs, `e` expands every log row, `r` replays a finished log, and `ctrl+⏎` submits. Shortcuts are ignored while typing in a field.

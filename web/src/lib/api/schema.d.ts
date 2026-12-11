@@ -174,6 +174,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/problems/{problem_id}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Rules */
+        get: operations["list_rules_v1_problems__problem_id__rules_get"];
+        put?: never;
+        /** Save Rule */
+        post: operations["save_rule_v1_problems__problem_id__rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/problems/{problem_id}/rules/{version}/calibrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Calibrate */
+        post: operations["calibrate_v1_problems__problem_id__rules__version__calibrate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/problems/{problem_id}/rules/{version}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate */
+        post: operations["activate_v1_problems__problem_id__rules__version__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -266,6 +318,25 @@ export interface components {
             /** Attempted By */
             attempted_by: number;
         };
+        /** Calibration */
+        Calibration: {
+            /** Version */
+            version: number;
+            /** Agreement */
+            agreement: number;
+            /** Threshold */
+            threshold: number;
+            /** Passed */
+            passed: boolean;
+            /** N */
+            n: number;
+            /** Confusion */
+            confusion: {
+                [key: string]: number;
+            };
+            /** Misses */
+            misses: components["schemas"]["Miss"][];
+        };
         /** Category */
         Category: {
             /** Slug */
@@ -274,7 +345,7 @@ export interface components {
             name: string;
             /** Description */
             description: string;
-            grading: components["schemas"]["Grading"];
+            grading: components["schemas"]["Grading-Output"];
             /** Problems */
             problems: number;
         };
@@ -283,12 +354,34 @@ export interface components {
          * @enum {string}
          */
         Difficulty: "easy" | "medium" | "hard";
+        /** Gate */
+        Gate: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "json_schema" | "json_fields" | "numeric_tolerance" | "set_equal";
+        } & {
+            [key: string]: unknown;
+        };
+        /** Grading */
+        "Grading-Input": {
+            /** Gates */
+            gates: components["schemas"]["Gate"][];
+            /** Judge */
+            judge?: null;
+            /**
+             * Pass Threshold
+             * @default 1
+             */
+            pass_threshold: number;
+        };
         /**
          * Grading
          * @description What a category's problems need from the grader (authoring.categories.grading).
          * @enum {string}
          */
-        Grading: "deterministic" | "tools" | "judge" | "sandbox";
+        "Grading-Output": "deterministic" | "tools" | "judge" | "sandbox";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -325,6 +418,26 @@ export interface components {
             plan_id: string | null;
             /** Subscription Status */
             subscription_status: string | null;
+        };
+        /** Miss */
+        Miss: {
+            /** Test */
+            test: number;
+            /**
+             * Answer
+             * @enum {string}
+             */
+            answer: "reference" | "empty" | "text" | "all-wrong";
+            /**
+             * Expected
+             * @enum {string}
+             */
+            expected: "PASS" | "FAIL";
+            /**
+             * Got
+             * @enum {string}
+             */
+            got: "PASS" | "FAIL";
         };
         /**
          * Mode
@@ -391,6 +504,62 @@ export interface components {
          * @enum {string}
          */
         Role: "admin" | "setter" | "contestant";
+        /** RuleIn */
+        RuleIn: {
+            spec: components["schemas"]["RuleSpec"];
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** RuleSpec */
+        RuleSpec: {
+            grading: components["schemas"]["Grading-Input"];
+        };
+        /** RuleVersion */
+        RuleVersion: {
+            /** Version */
+            version: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "active" | "retired";
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** Note */
+            note: string;
+            /** Agreement */
+            agreement: number | null;
+            /** Calibrated At */
+            calibrated_at: string | null;
+            /** Author */
+            author: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** RulesPage */
+        RulesPage: {
+            /**
+             * Problem Id
+             * Format: uuid
+             */
+            problem_id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /** Threshold */
+            threshold: number;
+            /** Versions */
+            versions: components["schemas"]["RuleVersion"][];
+        };
         /** SampleTest */
         SampleTest: {
             /** Ordinal */
@@ -892,6 +1061,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Arena"];
+                };
+            };
+        };
+    };
+    list_rules_v1_problems__problem_id__rules_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_rule_v1_problems__problem_id__rules_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleVersion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    calibrate_v1_problems__problem_id__rules__version__calibrate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                problem_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Calibration"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_v1_problems__problem_id__rules__version__activate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                problem_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

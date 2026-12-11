@@ -23,12 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from orqen_core import keys
 from orqen_core.db import DbRole, tenant_tx
+from orqen_core.grading import Grade, UnsupportedRule, grade
 from orqen_core.logging import get_logger
 from orqen_core.models import GradingMsg, SubmissionStatus, Verdict
 from orqen_workers import events
 from orqen_workers.consumer import Fields, Poison
 from orqen_workers.executor import MAX_ATTEMPTS
-from orqen_workers.grading import Grade, UnsupportedRule, grade
 
 log = get_logger(__name__)
 

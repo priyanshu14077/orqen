@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
+from orqen_core.grading import grade
 from orqen_core.models import Verdict
-from orqen_workers.grading import grade
 from scripts.catalog import CATALOG, ProblemSpec
 from scripts.catalog.reasoning import MEETING_SLOT, ORDER_TOTAL
 from scripts.catalog.transformation import DATE_NORMALIZER
