@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -17,7 +18,7 @@ import {
 } from "@/components";
 import { api } from "@/lib/client/api";
 import { local } from "@/lib/client/storage";
-import type { Problem, Snapshot, Standing, SubmissionAccepted } from "@/lib/api/types";
+import type { ContestPhase, Problem, Snapshot, Standing, SubmissionAccepted, SubmissionIn } from "@/lib/api/types";
 import { score100 } from "@/lib/format";
 
 import { SampleRun } from "./SampleRun";
@@ -36,13 +37,16 @@ const REFUSAL: Record<number, [string, string]> = {
   402: ["402", "your plan has no submissions left: the free trial includes one"],
   429: ["429", "rate limit reached"],
   403: ["403", "your account isn't set up yet; sign out and in again"],
-  404: ["404", "this problem isn't open for submissions"],
+  404: ["404", "this problem isn't open for submissions; a problem in a running contest takes submits from its contest page"],
 };
 
-type Props = { problem: Problem; leaderboard: Standing[] };
+/** The contest a problem was opened from (`?contest=`); its submits carry the contest id. */
+export type ContestEntry = { contestId: string; title: string; label: string; phase: ContestPhase };
+
+type Props = { problem: Problem; leaderboard: Standing[]; contest?: ContestEntry | null };
 
 /** The submission screen (route /p/:id/submit): statement on the left, editor on the right. */
-export function SubmitView({ problem, leaderboard }: Props) {
+export function SubmitView({ problem, leaderboard, contest = null }: Props) {
   const router = useRouter();
   const key = `orqen:draft:${problem.problem_id}`;
   const [mode, setMode] = useState<Mode>("prompt");
@@ -84,17 +88,20 @@ export function SubmitView({ problem, leaderboard }: Props) {
       setBusy(kind);
       setError(null);
       idem.current ??= crypto.randomUUID();
+      const body: SubmissionIn = {
+        problem_id: problem.problem_id,
+        mode: kind,
+        kind: "prompt",
+        prompt: draft.prompt,
+        model: draft.model,
+        temperature: draft.temperature,
+        // Only a running contest takes submits; after it ends the problem is practice again.
+        contest_id: contest?.phase === "running" ? contest.contestId : null,
+      };
       const res = await api<SubmissionAccepted>("v1/submissions", {
         method: "POST",
         idempotencyKey: kind === "submit" ? idem.current : undefined,
-        body: {
-          problem_id: problem.problem_id,
-          mode: kind,
-          kind: "prompt",
-          prompt: draft.prompt,
-          model: draft.model,
-          temperature: draft.temperature,
-        },
+        body,
       });
       if (!res.ok) {
         setError(REFUSAL[res.status] ? [REFUSAL[res.status][0], `${REFUSAL[res.status][1]} · ${res.detail}`] : [String(res.status || "net"), res.detail]);
@@ -109,7 +116,7 @@ export function SubmitView({ problem, leaderboard }: Props) {
       if (snap.ok) setRun(snap.data);
       setBusy(null);
     },
-    [busy, mode, draft, problem.problem_id, router],
+    [busy, mode, draft, problem.problem_id, contest, router],
   );
 
   return (
@@ -123,6 +130,17 @@ export function SubmitView({ problem, leaderboard }: Props) {
         }}
       >
         <div className={styles.progress} style={{ transform: `scaleX(${progress})` }} aria-hidden="true" />
+        {contest && (
+          <div className={styles.contest}>
+            <Notice tone="info" tag={contest.label}>
+              {contest.phase === "running" ? "submitting to " : "from "}
+              <Link href={`/c/${contest.contestId}/standings`}>{contest.title}</Link>
+              {contest.phase === "running"
+                ? ": submits are ranked on its standings"
+                : `, which has ${contest.phase === "ended" ? "ended: this is a practice submit" : "not started"}`}
+            </Notice>
+          </div>
+        )}
         <div className={styles.head}>
           <span className={styles.code}>{problem.slug}</span>
           <h1 className={styles.title}>{problem.title}</h1>

@@ -31,6 +31,29 @@
   padding: 10px var(--gutter-wide);
   color: var(--fg-mute);
 }
-.preview {
-  padding: 10px var(--gutter-wide) 0;
+.back {
+  color: var(--fg-dim);
+}
+.back:hover {
+  color: var(--fg-bright);
+}
+.problems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 0;
+  padding: 10px var(--gutter-wide);
+  list-style: none;
+  border-bottom: 1px solid var(--line);
+}
+.letter {
+  color: var(--fg-faint);
+}
+.problem {
+  color: var(--fg-bright);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+}
+.problem:hover {
+  border-bottom-color: var(--fg-bright);
 }

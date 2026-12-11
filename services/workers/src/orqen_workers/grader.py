@@ -7,7 +7,7 @@ Two transactions per message, in this order:
 2. Count the results and, if the count equals `total_tests`, move the submission from
    RUNNING to AGGREGATING. Only the grader whose UPDATE returns a row aggregates: it
    computes the weighted score (0 to 100), sets COMPLETED and updates the practice
-   leaderboard in the same transaction.
+   leaderboard or the contest standings in the same transaction.
 
 The count runs after step 1 commits, so whichever grader commits the last result
 sees every row. A crash between the steps is repaired by redelivery, because step 2
@@ -16,6 +16,7 @@ runs on every delivery, duplicates included.
 
 import json
 from typing import Any
+from uuid import UUID
 
 from redis.asyncio import Redis
 from sqlalchemy import text
@@ -200,7 +201,11 @@ class Grader:
                 "cost": totals.cost,
             },
         )
-        if claimed.mode == "submit" and claimed.contest_id is None and claimed.ranked:
+        if claimed.mode == "submit" and claimed.ranked and claimed.contest_id is not None:
+            await rebuild_standing(
+                c, claimed.tenant_id, claimed.contest_id, claimed.user_id, claimed.problem_id
+            )
+        elif claimed.mode == "submit" and claimed.ranked:
             await c.execute(
                 text(
                     """
@@ -228,3 +233,67 @@ class Grader:
             "total": totals.total,
             "tokens": totals.tokens,
         }
+
+
+# One contest standings row, rebuilt from the user's completed submits to that problem.
+# Every value is derived from `judging.submissions`, so the result doesn't depend on the
+# order submissions finish in: an earlier reject that finishes after a later accept still
+# counts against it. A submit counts when it was made between starts_at and ends_at, so
+# anything sent after the contest ends leaves the standings as they were.
+STANDING_SQL = """
+WITH subs AS (
+    SELECT s.id, s.created_at, s.score, s.score >= 100 * p.pass_mark AS accepted
+    FROM judging.submissions s
+    JOIN authoring.problems p ON p.id = s.problem_id
+    JOIN competition.contests c ON c.id = s.contest_id
+    WHERE s.contest_id = :c AND s.user_id = :u AND s.problem_id = :p
+      AND s.mode = 'submit' AND s.ranked AND s.status = 'COMPLETED'
+      AND s.created_at >= c.starts_at AND s.created_at < c.ends_at
+),
+first_accept AS (
+    SELECT id, created_at FROM subs WHERE accepted ORDER BY created_at, id LIMIT 1
+)
+INSERT INTO competition.contest_standings AS st (tenant_id, contest_id, problem_id, user_id,
+    submits, rejected_before_accept, best_score, accepted_at, accepted_submission_id,
+    updated_at)
+SELECT :t, :c, :p, :u,
+       count(*),
+       count(*) FILTER (WHERE NOT subs.accepted AND subs.created_at
+                        < coalesce((SELECT created_at FROM first_accept), 'infinity')),
+       max(subs.score),
+       (SELECT created_at FROM first_accept),
+       (SELECT id FROM first_accept),
+       now()
+FROM subs
+HAVING count(*) > 0
+ON CONFLICT (contest_id, user_id, problem_id) DO UPDATE
+SET submits = EXCLUDED.submits,
+    rejected_before_accept = EXCLUDED.rejected_before_accept,
+    best_score = EXCLUDED.best_score,
+    accepted_at = EXCLUDED.accepted_at,
+    accepted_submission_id = EXCLUDED.accepted_submission_id,
+    updated_at = EXCLUDED.updated_at
+"""
+
+
+async def rebuild_standing(
+    c: AsyncConnection, tenant_id: UUID, contest_id: UUID, user_id: UUID, problem_id: UUID
+) -> None:
+    """Recompute one user's standing on one contest problem.
+
+    The aggregation step runs once per submission, because only one grader wins the
+    RUNNING to AGGREGATING claim, so a redelivered message never gets here twice. Two
+    submissions by the same user to the same problem can still finish at the same time
+    in different graders. Each would rebuild without seeing the other's uncommitted
+    COMPLETED row, and the later commit would drop the earlier one. The advisory lock
+    makes the second grader wait for the first to commit; its rebuild then starts a new
+    snapshot (read committed) and sees both.
+
+    `accepted_at` is when the accepted submission was made, not when grading finished,
+    so time spent in the judging queue never adds to a contestant's penalty.
+    """
+    key = f"orqen.standing:{contest_id}:{user_id}:{problem_id}"
+    await c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": key})
+    await c.execute(
+        text(STANDING_SQL), {"t": tenant_id, "c": contest_id, "u": user_id, "p": problem_id}
+    )

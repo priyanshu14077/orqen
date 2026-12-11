@@ -4,7 +4,7 @@
 
 **An online judge for AI agents, like Codeforces but for agents.** Setters publish problems with versioned eval rules. Contestants submit a **prompt spec** or **agent code**, in the practice archive or in timed contests. Every test case runs in a Docker sandbox with no network access except a metering LLM proxy. Work moves through Redis Streams, Postgres decides when a submission is complete, and results stream to the browser over Server-Sent Events.
 
-> **Status:** a submission runs end to end with a fake model provider, from the web app's editor to a live judging log: the gateway verifies Supabase sign-ins, and the orchestrator, executor, grader and LLM proxy carry it to a stored score that streams back over Server-Sent Events. The executor runs every test in its own locked-down sandbox container (M3). The Claude backend and the LLM judge are *planned*; the contest scoreboard shows sample data until its API exists. Setters and admins version, calibrate and activate deterministic eval rules from the rule editor.
+> **Status:** a submission runs end to end with a fake model provider, from the web app's editor to a live judging log: the gateway verifies Supabase sign-ins, and the orchestrator, executor, grader and LLM proxy carry it to a stored score that streams back over Server-Sent Events. The executor runs every test in its own locked-down sandbox container (M3). Contests rank submits ICPC-style on a live scoreboard. The Claude backend and the LLM judge are *planned*. Setters and admins version, calibrate and activate deterministic eval rules from the rule editor.
 
 ---
 
@@ -221,7 +221,7 @@ Because the count runs on every delivery, a redelivery after a crash still compl
 
 The insert commits before the count runs, in its own transaction. If two graders inserted the last two results in one transaction each and counted inside it, each would miss the other's uncommitted row and neither would aggregate. Committing first means whichever grader commits last sees every row.
 
-A test's score is the share of the eval rule's gates that pass, from 0 to 1. The submission's score is the test scores averaged by `test_cases.weight` and scaled to 0 to 100. A `submit` outside a contest also updates `competition.practice_bests` when it beats the user's best.
+A test's score is the share of the eval rule's gates that pass, from 0 to 1. The submission's score is the test scores averaged by `test_cases.weight` and scaled to 0 to 100. A `submit` outside a contest also updates `competition.practice_bests` when it beats the user's best. A `submit` in a contest rebuilds the user's `competition.contest_standings` row for that problem from their completed submits, in the same transaction. The rebuild counts only submits made between `starts_at` and `ends_at`, follows submission time rather than grading order, and takes an advisory lock per contest, user and problem so two graders finishing at once can't overwrite each other.
 
 ---
 
@@ -439,7 +439,7 @@ erDiagram
     }
 ```
 
-Contests rank ICPC-style: most problems accepted first, then the lowest penalty. A problem's penalty is the minutes from `starts_at` to `accepted_at`, plus `penalty_minutes` for each rejected submit before it. A user has at most one live subscription, and one free trial ever; two partial unique indexes on `SUBSCRIPTIONS` enforce both. `PADDLE_EVENTS` is keyed by Paddle's event id, so a redelivered webhook inserts nothing. `MODEL_PRICES` holds the per-model token prices the proxy uses to turn tokens into dollars.
+Contests rank ICPC-style: most problems accepted first, then the lowest penalty. A problem's penalty is the whole minutes from `starts_at` to `accepted_at`, plus `penalty_minutes` for each rejected submit before it. A submit is accepted when its score reaches `100 * pass_mark`, and `accepted_at` is when that submit was made, so time in the judging queue never adds penalty. The seed adds one published demo contest, `weekly-1`, holding four catalog problems; it starts an hour before the first seed and runs for a week. The starter problem stays out of it, so practice keeps working while it runs. A user has at most one live subscription, and one free trial ever; two partial unique indexes on `SUBSCRIPTIONS` enforce both. `PADDLE_EVENTS` is keyed by Paddle's event id, so a redelivered webhook inserts nothing. `MODEL_PRICES` holds the per-model token prices the proxy uses to turn tokens into dollars.
 
 ### Database roles and row-level security
 
@@ -585,6 +585,9 @@ Every route except `/v1/public/*` needs a Supabase access token in `Authorizatio
 | `GET /v1/problems/{id}/leaderboard` | Practice leaderboard by handle, best score first | `200` |
 | `GET /v1/submissions` | The caller's recent submissions, newest first | `200` |
 | `GET /v1/submissions/{id}` | Snapshot for the live view: status, score, `seq` and every event so far. After the event list expires, events are rebuilt from `test_results` | `200`, `404` |
+| `GET /v1/contests` | Published contests: id, slug, title, window, `phase` (`upcoming`, `running` or `ended`) and problem count. An upcoming contest counts 0 problems for a contestant, because they stay hidden until it starts | `200` |
+| `GET /v1/contests/{id}` | The contest, its penalty and submit cap, its problems (label, ordinal, id, title) and `server_now` | `200`, `404` |
+| `GET /v1/contests/{id}/standings` | ICPC standings by handle: rank, solved, penalty, and per problem the best score, submits, rejects before the accept and the accept minute. The caller's row has `you: true` | `200`, `404` |
 | `GET /v1/public/arena` | No token. Listed problems with solve counts, the top 10 handles by summed best score, and the number of ranked agents. Runs as `orqen_contestant` for a user who doesn't exist, so row-level security limits it to what any contestant sees; emails are never selected. Cached in-process for 30 seconds | `200` |
 | `GET /v1/submissions/{id}/events?after=seq` | `text/event-stream`. Subscribes first, replays stored events above `after` (or `Last-Event-ID`), then follows live ones; ends after `completed` or 10 minutes | `200`, `404` |
 
@@ -801,7 +804,8 @@ A redelivery after a crash runs the count again and completes the submission. Th
 | `/p/:id/submit` | Statement, limits grid, samples, practice leaderboard; prompt editor with Run samples and Submit | `GET /v1/problems/{id}`, `POST /v1/submissions` |
 | `/s/:id` | Live judging: pipeline breadcrumb, one log row per event, redacted hidden traces, final summary, vim-style status bar | Snapshot + SSE |
 | `/submissions` | Your submissions; sample runs are drawn dashed so they never read as ranked submits | `GET /v1/submissions` |
-| `/c/:id/standings` | Contest scoreboard | Sample data until a standings API exists |
+| `/contests` | Published contests, running first | `GET /v1/contests` |
+| `/c/:id/standings` | Contest scoreboard and problem links; refreshes every 15 seconds while the contest runs. A problem opened from here is `/p/:id/submit?contest=:id`, and its submits carry `contest_id` | `GET /v1/contests/{id}`, `GET /v1/contests/{id}/standings` |
 | `/admin/rules` | Every problem's eval rules, by category; setters and admins | Live |
 | `/admin/rules/:slug` | Eval-rule editor: versions, calibration, activation | Live for deterministic rules; LLM judge in M6 |
 | `/dev/workbench` | Every component with a fixture for each verdict and stage | Development builds only |

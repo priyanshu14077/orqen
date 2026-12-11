@@ -24,6 +24,8 @@ async def counts(engine: AsyncEngine) -> dict[str, int]:
         "authoring.problem_authors",
         "authoring.eval_rules",
         "authoring.test_cases",
+        "competition.contests",
+        "competition.contest_problems",
     ]
     async with engine.connect() as conn:
         return {
@@ -43,6 +45,8 @@ async def test_the_seed_loads_the_catalog_and_the_rival_tenant_the_starter(
         "authoring.problem_authors": len(problems),
         "authoring.eval_rules": len(problems),
         "authoring.test_cases": sum(len(p.cases) for p in problems),
+        "competition.contests": 1,  # the orqen demo contest; the rival tenant has none
+        "competition.contest_problems": len(seed.CONTEST_PROBLEMS),
     }
     async with seeded.connect() as conn:
         samples = (

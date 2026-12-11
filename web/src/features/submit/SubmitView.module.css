@@ -157,3 +157,6 @@
     min-height: 320px;
   }
 }
+.contest {
+  padding: 10px var(--gutter-wide) 0;
+}

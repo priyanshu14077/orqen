@@ -13,8 +13,13 @@
   font-size: var(--text-sm);
   letter-spacing: 0.04em;
 }
-.points {
-  color: var(--sep);
+.label {
+  color: var(--fg-bright);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+}
+.label:hover {
+  border-bottom-color: var(--fg-bright);
 }
 .row {
   composes: cols;

@@ -1,6 +1,7 @@
 """Seed a development database: the single `orqen` tenant, the platform owner as its
 admin and the author of every problem in `scripts.catalog` (each with sample and
-hidden tests and an active eval rule), and two contestants on a free trial.
+hidden tests and an active eval rule), two contestants on a free trial, and one
+published demo contest.
 
 Users come from an `AuthProvider`. Against Supabase, `SupabaseAuth` creates them in
 Supabase Auth through the admin API, and their Auth ids become `users.id`. Against
@@ -34,6 +35,11 @@ SEED_PASSWORD = os.environ.get("ORQEN_SEED_PASSWORD", "orqen-dev-password")
 TENANT = "orqen"
 OWNER = "owner@orqen.test"
 CONTESTANTS = ("alice@orqen.test", "bob@orqen.test")
+
+# The demo contest. While it runs, its problems take contest submits only, so the
+# starter problem stays out of it: the practice flow and its tests keep working.
+CONTEST_SLUG = "weekly-1"
+CONTEST_PROBLEMS = ("contact-card", "ticket-triage", "date-normalizer", "order-total")
 
 
 def sid(*parts: str) -> UUID:
@@ -122,9 +128,55 @@ async def seed(conn: AsyncConnection, auth: AuthProvider) -> None:
                 "output_usd_per_mtok": output_price,
             },
         )
-    await seed_tenant(
+    tenant_id = await seed_tenant(
         conn, auth, TENANT, "Orqen", OWNER, CONTESTANTS, platform_owner=True, problems=CATALOG
     )
+    await add_contest(conn, tenant_id, TENANT, CONTEST_SLUG, CONTEST_PROBLEMS)
+
+
+async def add_contest(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    tenant_slug: str,
+    slug: str,
+    problem_slugs: tuple[str, ...],
+) -> UUID:
+    """A published contest holding `problem_slugs` as A, B, C... It starts an hour before
+    the first seed and runs for a week. A later seed keeps it as it is, so its standings
+    survive reseeding; once it ends, its problems return to the practice archive."""
+    if STARTER.slug in problem_slugs:
+        raise ValueError("the starter problem must stay in the practice archive")
+    contest_id = sid("contest", tenant_slug, slug)
+    now = datetime.now(UTC)
+    await insert(
+        conn,
+        "competition.contests",
+        {
+            "id": contest_id,
+            "tenant_id": tenant_id,
+            "slug": slug,
+            "title": "Weekly #1",
+            "description_md": "Four problems from the catalog. Ranked ICPC-style: most "
+            "accepted first, then the lowest penalty.",
+            "starts_at": now - timedelta(hours=1),
+            "ends_at": now + timedelta(days=7),
+            "penalty_minutes": 20,
+            "visibility": "published",
+        },
+    )
+    for ordinal, problem_slug in enumerate(problem_slugs, start=1):
+        await insert(
+            conn,
+            "competition.contest_problems",
+            {
+                "tenant_id": tenant_id,
+                "contest_id": contest_id,
+                "problem_id": sid("problem", tenant_slug, problem_slug),
+                "label": chr(ord("A") + ordinal - 1),
+                "ordinal": ordinal,
+            },
+        )
+    return contest_id
 
 
 async def seed_tenant(

@@ -16,6 +16,13 @@ export type SubmissionRow = S["SubmissionRow"];
 export type Snapshot = S["Snapshot"];
 export type SubmissionAccepted = S["SubmissionAccepted"];
 export type SubmissionIn = S["SubmissionIn"];
+export type ContestSummary = S["ContestSummary"];
+export type Contest = S["Contest"];
+export type ContestProblem = S["ContestProblem"];
+export type ContestPhase = Contest["phase"];
+export type Standings = S["Standings"];
+export type ContestStanding = S["StandingRow"];
+export type StandingCell = S["StandingCell"];
 
 export type Verdict = "PASS" | "FAIL" | "TLE" | "MLE" | "ERROR" | "BUDGET" | "SYSTEM_ERROR";
 export type Stage = "QUEUED" | "EXPANDING" | "RUNNING" | "AGGREGATING" | "COMPLETED";
