@@ -130,7 +130,7 @@ export function JudgeView({ snapshot, handle }: Props) {
       </div>
 
       <LogHeader />
-      <div className={styles.logWrap}>
+      <div className={styles.logWrap} data-live={!done}>
         <div
           ref={logRef}
           className={styles.log}
