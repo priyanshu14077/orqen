@@ -1,0 +1,28 @@
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--fg-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.toggle:hover {
+  color: var(--fg-bright);
+}
+.toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+}
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--fg-bright);
+}
+.swatch[data-swatch="studio-dusk"] {
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  box-shadow: 0 0 8px var(--accent-2);
+}
