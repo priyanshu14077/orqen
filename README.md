@@ -707,6 +707,8 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Python 3.12 (uv downloads it 
 
 4. Sign in through Supabase with an email and password, then call `POST /v1/me` and `POST /v1/submissions` with the access token. `GET /v1/submissions/{id}` shows the result.
 
+**Using Orqen yourself while building it.** New accounts start on the free trial, which allows one submit. `make dev-unlimited` puts every account in the local database on the `pro` plan for ten years. It refuses any database that isn't on this machine, and the plan limits stay enforced. Accounts created later start on the trial; run it again.
+
 `make help` lists every target.
 
 ### Run the tests
