@@ -25,12 +25,13 @@
   --input-line: #262b2f;
   --sep: #3a4045; /* breadcrumbs, inactive borders */
 
-  /* Text. --fg-mute was #5f666c in the prototype (3.4:1); raised to pass 4.5:1. */
+  /* Text. --fg-dim and --fg-mute are raised from the prototype so both pass 4.5:1 on
+     every surface, the status bar (--panel-2) included. */
   --fg-bright: #eef0f2;
   --fg: #c8ccd0;
   --fg-prose: #b5bac0;
-  --fg-dim: #7d848a;
-  --fg-mute: #80878d;
+  --fg-dim: #838a90;
+  --fg-mute: #858c92;
   --fg-faint: #4a5056; /* gutters and rules only, never body text */
   --selection: #2f3a44;
 
