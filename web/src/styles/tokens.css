@@ -1,5 +1,7 @@
 /*
  * Orqen theme tokens. Screens and components reference these, never raw hex values.
+ * These are the default "terminal" theme; other themes (styles/themes/) override them
+ * under `[data-theme=…]` on <html>, which the server sets from the theme cookie.
  * Source: docs/frontend "Orqen Frontend Integration", Table 5, plus the values the
  * reference build uses without naming them.
  */
@@ -40,9 +42,17 @@
   --verdict-budget: #e05fd0;
   --verdict-system: #8b949e;
   --accent: #5b8cff; /* you, links in the board */
+  --accent-2: #5b8cff; /* a second accent; themes may set it apart */
+
+  /* Primary button. Terminal: white on near-black. */
+  --primary-bg: var(--fg-bright);
+  --primary-line: var(--fg-bright);
+  --primary-hover: #ffffff;
+  --primary-fg: var(--bg);
 
   /* Type */
   --font-mono: var(--font-jetbrains), ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --font-display: var(--font-mono); /* headings; Studio Dusk swaps in a rounded face */
   --text-xs: 10px;
   --text-sm: 11px;
   --text-base: 12px;
