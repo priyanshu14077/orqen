@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install up down nuke test-db migrate migrate-status seed streams sandbox setup gateway proxy workers web web-types test test-unit test-sandbox lint fmt typecheck check
+.PHONY: help install up down nuke test-db migrate migrate-status seed streams sandbox setup gateway proxy workers web web-types test test-unit test-sandbox lint fmt typecheck check dev-unlimited
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
@@ -27,6 +27,9 @@ migrate-status: ## Show the schema revision of ORQEN_DATABASE_URL
 
 seed: ## Load dev tenants, users and the starter problem (idempotent)
 	uv run python -m scripts.seed
+
+dev-unlimited: ## Local DB only: put every account on the pro plan (no trial cap)
+	uv run python -m scripts.dev_unlimited
 
 streams: ## Create Redis streams and consumer groups (idempotent)
 	uv run orqen-workers bootstrap
