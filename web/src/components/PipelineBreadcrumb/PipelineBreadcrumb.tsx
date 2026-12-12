@@ -10,6 +10,7 @@ type Props = { status: string; done?: number; total?: number | null };
 /** QUEUED › EXPANDING › RUNNING n/N › AGGREGATING › COMPLETED. Stages only move forward. */
 export function PipelineBreadcrumb({ status, done = 0, total }: Props) {
   const failed = status === "FAILED" || status === "TIMED_OUT";
+  // WAITING (held by the in-flight cap) shows at the QUEUED stage.
   const at = failed ? STAGES.indexOf("RUNNING") : Math.max(0, STAGES.indexOf(status as Stage));
   const complete = status === "COMPLETED";
   return (
@@ -28,7 +29,11 @@ export function PipelineBreadcrumb({ status, done = 0, total }: Props) {
               ? styles.done
               : "";
         const label =
-          stage === "RUNNING" && isCurrent && total ? `RUNNING ${done}/${total}` : stage;
+          stage === "RUNNING" && isCurrent && total
+            ? `RUNNING ${done}/${total}`
+            : stage === "QUEUED" && isCurrent && status === "WAITING"
+              ? "WAITING"
+              : stage;
         return (
           <li key={stage} className={styles.stage} aria-current={isCurrent ? "step" : undefined}>
             <span className={`${styles.chip} ${cls}`}>

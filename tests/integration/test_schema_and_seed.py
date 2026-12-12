@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from orqen_core.db import DbRole, NotAMember, member_tx, tenant_tx
 from orqen_core.models import Role
 from scripts import seed
+from scripts.catalog import CATALOG
 from tests.conftest import RIVAL, seed_all
 
 pytestmark = pytest.mark.integration
@@ -23,6 +24,8 @@ async def counts(engine: AsyncEngine) -> dict[str, int]:
         "authoring.problem_authors",
         "authoring.eval_rules",
         "authoring.test_cases",
+        "competition.contests",
+        "competition.contest_problems",
     ]
     async with engine.connect() as conn:
         return {
@@ -30,21 +33,36 @@ async def counts(engine: AsyncEngine) -> dict[str, int]:
         }
 
 
-async def test_the_seed_and_the_rival_tenant_have_a_problem_each(seeded: AsyncEngine) -> None:
+async def test_the_seed_loads_the_catalog_and_the_rival_tenant_the_starter(
+    seeded: AsyncEngine,
+) -> None:
+    problems = [*CATALOG, seed.STARTER]  # the rival tenant gets only the starter
     assert await counts(seeded) == {
         "identity.tenants": 2,
         "identity.users": 5,  # orqen: owner, alice, bob; rival: admin, carol
         "identity.memberships": 5,
-        "authoring.problems": 2,
-        "authoring.problem_authors": 2,
-        "authoring.eval_rules": 2,
-        "authoring.test_cases": 16,
+        "authoring.problems": len(problems),
+        "authoring.problem_authors": len(problems),
+        "authoring.eval_rules": len(problems),
+        "authoring.test_cases": sum(len(p.cases) for p in problems),
+        "competition.contests": 1,  # the orqen demo contest; the rival tenant has none
+        "competition.contest_problems": len(seed.CONTEST_PROBLEMS),
     }
     async with seeded.connect() as conn:
         samples = (
             await conn.execute(text("SELECT count(*) FROM authoring.test_cases WHERE is_sample"))
         ).scalar_one()
-    assert samples == 6
+        uncategorized = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM authoring.problems p"
+                    " LEFT JOIN authoring.categories c ON c.slug = p.category"
+                    " WHERE c.slug IS NULL"
+                )
+            )
+        ).scalar_one()
+    assert samples == sum(c.sample for p in problems for c in p.cases)
+    assert uncategorized == 0
 
 
 async def test_seed_is_idempotent(seeded: AsyncEngine) -> None:
@@ -52,6 +70,35 @@ async def test_seed_is_idempotent(seeded: AsyncEngine) -> None:
     async with seeded.begin() as conn:
         await seed_all(conn)
     assert await counts(seeded) == before
+
+
+async def test_reseeding_restarts_an_ended_trial_and_keeps_a_running_one(
+    seeded: AsyncEngine,
+) -> None:
+    alice = seed.sid("subscription", seed.TENANT, "alice@orqen.test")
+    bob = seed.sid("subscription", seed.TENANT, "bob@orqen.test")
+    period = "SELECT current_period_start FROM billing.subscriptions WHERE id = :id"
+    async with seeded.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE billing.subscriptions SET current_period_start = now() - interval '9 days',"
+                " current_period_end = now() - interval '2 days' WHERE id = :id"
+            ),
+            {"id": alice},
+        )
+        bob_before = (await conn.execute(text(period), {"id": bob})).scalar_one()
+        await seed_all(conn)
+        renewed = (
+            await conn.execute(
+                text(
+                    "SELECT status, current_period_end > now() FROM billing.subscriptions"
+                    " WHERE id = :id"
+                ),
+                {"id": alice},
+            )
+        ).one()
+        assert tuple(renewed) == ("trialing", True)
+        assert (await conn.execute(text(period), {"id": bob})).scalar_one() == bob_before
 
 
 async def test_a_test_case_cannot_point_at_another_tenants_problem(seeded: AsyncEngine) -> None:
@@ -286,7 +333,8 @@ async def test_a_contest_submission_must_target_a_problem_in_that_contest(
     async with seeded.connect() as conn:
         rule = (
             await conn.execute(
-                text("SELECT id FROM authoring.eval_rules WHERE tenant_id = :t"), {"t": tenant}
+                text("SELECT id FROM authoring.eval_rules WHERE problem_id = :p"),
+                {"p": seed.sid("problem", seed.TENANT, seed.PROBLEM_SLUG)},
             )
         ).scalar_one()
     with pytest.raises(IntegrityError, match="submissions_contest_fk"):

@@ -115,9 +115,16 @@ def create_app() -> FastAPI:
             return refuse(400, "invalid_request_error", str(exc)[:500])
         if req.model not in grant.models:
             return refuse(400, "invalid_request_error", f"model {req.model!r} is not allowed")
+        if req.temperature is not None and req.temperature > grant.max_temperature:
+            return refuse(
+                400,
+                "invalid_request_error",
+                f"temperature {req.temperature:g} is above this problem's cap of "
+                f"{grant.max_temperature:g}",
+            )
         if grant.remaining_tokens == 0:
             return refuse(402, "budget_exceeded", "the run's token budget is spent")
-        req.max_tokens = min(req.max_tokens, grant.remaining_tokens)
+        req.max_tokens = min(req.max_tokens, grant.max_output_tokens, grant.remaining_tokens)
 
         provider: Provider = request.app.state.provider
         started = time.monotonic()

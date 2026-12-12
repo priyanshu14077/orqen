@@ -42,6 +42,10 @@ extend-exclude = ["web"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# Problem data: test inputs read best as one string per line.
+"scripts/catalog/*.py" = ["E501"]
+
 [tool.ruff.lint.isort]
 known-first-party = [
     "orqen_core",
@@ -76,7 +80,10 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
-markers = ["integration: needs the Postgres and Redis from compose.yaml"]
+markers = [
+    "integration: needs the Postgres and Redis from compose.yaml",
+    "sandbox: needs Docker, `make up` and the image from `make sandbox`; skipped without them",
+]
 filterwarnings = [
     # Starlette's TestClient nags about httpx; nothing to act on until FastAPI moves.
     "ignore:Using `httpx` with `starlette.testclient`",

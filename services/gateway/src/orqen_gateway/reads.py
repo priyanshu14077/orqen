@@ -2,7 +2,9 @@
 comes back: contestants see listed problems, sample tests only, and their own
 submissions.
 
-    GET /v1/problems                       the problem set, with the caller's best
+    GET /v1/categories                     the taxonomy, with each category's problem count
+    GET /v1/problems                       the problem set, with the caller's best;
+                                           ?category= and ?difficulty= filter it
     GET /v1/problems/{id}                  statement, limits and sample tests
     GET /v1/problems/{id}/leaderboard      practice leaderboard by handle
     GET /v1/submissions                    the caller's recent submissions
@@ -18,7 +20,7 @@ from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy import text
 
-from orqen_core.models import Mode, SubmissionStatus
+from orqen_core.models import Difficulty, Grading, Mode, SubmissionStatus
 from orqen_gateway.deps import AsMember
 from orqen_gateway.live import stored_events
 
@@ -31,12 +33,25 @@ class Limits(BaseModel):
     token_budget: int
     max_steps: int
     models: list[str]
+    max_temperature: float
+    max_output_tokens: int
+
+
+class Category(BaseModel):
+    slug: str
+    name: str
+    description: str
+    grading: Grading
+    problems: int
 
 
 class ProblemSummary(BaseModel):
     problem_id: UUID
     slug: str
     title: str
+    category: str
+    difficulty: Difficulty
+    skills: list[str]
     kinds: list[str]
     limits: Limits
     my_best: float | None
@@ -84,8 +99,10 @@ class Snapshot(SubmissionRow):
 
 
 PROBLEM_COLUMNS = """
-    p.id, p.slug, p.title, p.kinds, p.time_limit_ms, p.mem_limit_mb,
-    p.token_budget_per_test, p.max_steps, p.models_allowed,
+    p.id, p.slug, p.title, p.category, p.difficulty, p.skills, p.kinds,
+    p.time_limit_ms, p.mem_limit_mb,
+    p.token_budget_per_test, p.max_steps, p.models_allowed, p.max_temperature,
+    p.max_output_tokens,
     (SELECT b.best_score FROM competition.practice_bests b
      WHERE b.problem_id = p.id AND b.user_id = :me) AS my_best,
     (SELECT count(*) FROM competition.practice_bests b
@@ -98,6 +115,9 @@ def summary(row: Any) -> dict[str, Any]:
         "problem_id": row.id,
         "slug": row.slug,
         "title": row.title,
+        "category": row.category,
+        "difficulty": row.difficulty,
+        "skills": row.skills,
         "kinds": row.kinds,
         "limits": Limits(
             time_ms=row.time_limit_ms,
@@ -105,19 +125,61 @@ def summary(row: Any) -> dict[str, Any]:
             token_budget=row.token_budget_per_test,
             max_steps=row.max_steps,
             models=row.models_allowed,
+            max_temperature=float(row.max_temperature),
+            max_output_tokens=row.max_output_tokens,
         ),
         "my_best": float(row.my_best) if row.my_best is not None else None,
         "solved_by": row.solved_by,
     }
 
 
-@router.get("/problems")
-async def list_problems(request: Request, who: AsMember) -> list[ProblemSummary]:
+@router.get("/categories")
+async def list_categories(request: Request, who: AsMember) -> list[Category]:
     async with who.tx(request.app.state.engine) as c:
         rows = (
             await c.execute(
-                text(f"SELECT {PROBLEM_COLUMNS} FROM authoring.problems p ORDER BY p.created_at"),
-                {"me": who.user_id},
+                text(
+                    """
+                    SELECT c.slug, c.name, c.description, c.grading, count(p.id) AS problems
+                    FROM authoring.categories c
+                    LEFT JOIN authoring.problems p ON p.category = c.slug
+                    GROUP BY c.slug
+                    ORDER BY c.position
+                    """
+                )
+            )
+        ).all()
+    return [Category.model_validate(r, from_attributes=True) for r in rows]
+
+
+DIFFICULTY_ORDER = "array_position(ARRAY['easy', 'medium', 'hard'], p.difficulty)"
+
+
+@router.get("/problems")
+async def list_problems(
+    request: Request,
+    who: AsMember,
+    category: Annotated[str | None, Query(max_length=32)] = None,
+    difficulty: Difficulty | None = None,
+) -> list[ProblemSummary]:
+    async with who.tx(request.app.state.engine) as c:
+        rows = (
+            await c.execute(
+                text(
+                    f"""
+                    SELECT {PROBLEM_COLUMNS}
+                    FROM authoring.problems p
+                    JOIN authoring.categories cat ON cat.slug = p.category
+                    WHERE (CAST(:category AS text) IS NULL OR p.category = :category)
+                      AND (CAST(:difficulty AS text) IS NULL OR p.difficulty = :difficulty)
+                    ORDER BY cat.position, {DIFFICULTY_ORDER}, p.title
+                    """
+                ),
+                {
+                    "me": who.user_id,
+                    "category": category,
+                    "difficulty": difficulty.value if difficulty else None,
+                },
             )
         ).all()
     return [ProblemSummary(**summary(r)) for r in rows]

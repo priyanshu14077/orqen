@@ -32,8 +32,9 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from orqen_core import streams
+from orqen_core import runs, streams
 from scripts import seed
+from scripts.catalog import CATALOG, MODEL
 
 from ..conftest import ROOT, TestSettings
 
@@ -140,6 +141,8 @@ def stack(
         "ORQEN_SUPABASE_URL": supabase_url,
         "ORQEN_PROXY_URL": f"http://127.0.0.1:{proxy_port}",
         "ORQEN_PROVIDER": "fake",
+        # The pipeline tests cover the stages, not the sandbox; tests/sandbox/ does that.
+        "ORQEN_EXECUTOR_RUNTIME": "subprocess",
         "ORQEN_CLAIM_IDLE_MS": "1500",
         "ORQEN_LOG_JSON": "true",
     }
@@ -162,7 +165,7 @@ def stack(
         gateway = s.start("gateway", *uvicorn, str(gateway_port), "orqen_gateway.app:app")
         wait_http(f"http://127.0.0.1:{proxy_port}/healthz", proxy)
         wait_http(f"{s.gateway_url}/healthz", gateway)
-        for name in ("orchestrator", "executor", "grader"):
+        for name in ("orchestrator", "executor", "grader", "watchdog"):
             s.worker(name)
         yield s
     finally:
@@ -180,6 +183,7 @@ async def cleanup(seeded: AsyncEngine) -> AsyncIterator[None]:
         for table in (
             "ops.llm_usage",
             "competition.practice_bests",
+            "competition.contest_standings",
             "judging.submissions",
             "billing.subscriptions",
             "identity.memberships",
@@ -187,6 +191,14 @@ async def cleanup(seeded: AsyncEngine) -> AsyncIterator[None]:
             await c.execute(text(f"DELETE FROM {table} WHERE user_id IN ({who})"))
         await c.execute(text(f"DELETE FROM identity.users WHERE id IN ({who})"))
         await c.execute(text("DELETE FROM auth.users WHERE email LIKE '%@e2e.test'"))
+        # The rule tests save versions on seeded problems; put the seed's back.
+        await c.execute(text("DELETE FROM authoring.eval_rules WHERE version > 1"))
+        await c.execute(
+            text(
+                "UPDATE authoring.eval_rules SET status = 'active',"
+                " calibration_agreement = NULL, calibrated_at = NULL WHERE version = 1"
+            )
+        )
 
 
 @dataclass
@@ -401,6 +413,71 @@ async def test_plan_limits_come_back_as_402_and_429(
     assert (await submit(client, user)).status_code == 402
 
 
+async def test_a_submission_must_name_a_model_and_temperature_the_problem_allows(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+
+    async def post(**extra: Any) -> httpx.Response:
+        body = {"problem_id": str(PROBLEM), "mode": "run", "prompt": PROMPT} | extra
+        return await client.post("/v1/submissions", json=body, headers=user.headers)
+
+    wrong_model = await post(model="gpt-4o")
+    assert wrong_model.status_code == 422
+    assert "not allowed" in wrong_model.json()["detail"]
+    assert (await post(temperature=1.5)).status_code == 422
+    assert (await post(problem_id=str(uuid.uuid4()))).status_code == 404
+    async with seeded.begin() as c:
+        await c.execute(
+            text("UPDATE authoring.problems SET max_temperature = 0.3 WHERE id = :p"),
+            {"p": PROBLEM},
+        )
+    try:
+        capped = await post(temperature=0.5)
+        assert capped.status_code == 422
+        assert "capped at 0.3" in capped.json()["detail"]
+        assert (await post(temperature=0.2, model=MODEL)).status_code == 202
+    finally:
+        async with seeded.begin() as c:
+            await c.execute(
+                text("UPDATE authoring.problems SET max_temperature = 1 WHERE id = :p"),
+                {"p": PROBLEM},
+            )
+
+
+async def test_the_proxy_enforces_the_run_tokens_temperature_cap(
+    stack: Stack, seeded: AsyncEngine, test_settings: TestSettings
+) -> None:
+    redis = Redis.from_url(test_settings.test_redis_url)
+    try:
+        token = await runs.mint(
+            redis,
+            runs.RunGrant(
+                tenant_id=TENANT,
+                user_id=uuid.uuid4(),
+                submission_id=uuid.uuid4(),
+                test_case_id=seed.sid("test_case", seed.TENANT, seed.PROBLEM_SLUG, "1"),
+                models=(MODEL,),
+                budget_tokens=1000,
+                max_temperature=0.2,
+            ),
+            ttl_s=60,
+        )
+    finally:
+        await redis.aclose()
+    body = {"model": MODEL, "max_tokens": 100, "messages": [{"role": "user", "content": "{}"}]}
+    async with httpx.AsyncClient(base_url=stack.env["ORQEN_PROXY_URL"]) as proxy:
+        hot = await proxy.post(
+            "/v1/messages", json=body | {"temperature": 0.7}, headers={"x-api-key": token}
+        )
+        assert hot.status_code == 400
+        assert "cap of 0.2" in hot.json()["error"]["message"]
+        ok = await proxy.post(
+            "/v1/messages", json=body | {"temperature": 0.1}, headers={"x-api-key": token}
+        )
+        assert ok.status_code == 200, ok.text
+
+
 async def test_an_idempotency_key_returns_the_first_submission(
     stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
 ) -> None:
@@ -449,12 +526,42 @@ async def test_the_problem_set_shows_samples_but_never_hidden_tests(
 ) -> None:
     user = await sign_up(stack, seeded, client)
     listed = (await client.get("/v1/problems", headers=user.headers)).json()
-    assert [p["slug"] for p in listed] == [seed.PROBLEM_SLUG]
+    assert sorted(p["slug"] for p in listed) == sorted(p.slug for p in CATALOG)
     problem = (await client.get(f"/v1/problems/{PROBLEM}", headers=user.headers)).json()
     samples = sum(1 for _, _, is_sample in seed.TESTS if is_sample)
     assert [s["ordinal"] for s in problem["samples"]] == list(range(1, samples + 1))
-    assert problem["limits"]["models"] == [seed.MODEL]
+    assert problem["limits"]["models"] == [MODEL]
     assert problem["my_best"] is None
+
+
+async def test_problems_filter_by_category_and_difficulty(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+
+    async def slugs(**params: str) -> list[str]:
+        resp = await client.get("/v1/problems", params=params, headers=user.headers)
+        assert resp.status_code == 200, resp.text
+        return sorted(p["slug"] for p in resp.json())
+
+    assert await slugs(category="safety") == sorted(
+        p.slug for p in CATALOG if p.category == "safety"
+    )
+    assert await slugs(category="safety", difficulty="hard") == ["injection-shield"]
+    assert await slugs(category="code") == []
+    bad = await client.get("/v1/problems", params={"difficulty": "brutal"}, headers=user.headers)
+    assert bad.status_code == 422
+
+
+async def test_categories_count_their_problems_in_order(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    cats = (await client.get("/v1/categories", headers=user.headers)).json()
+    assert [c["slug"] for c in cats][:3] == ["extraction", "classification", "transformation"]
+    counts = {c["slug"]: c["problems"] for c in cats}
+    assert counts["code"] == 0 and counts["extraction"] == 2
+    assert {c["slug"]: c["grading"] for c in cats}["generation"] == "judge"
 
 
 async def test_the_event_stream_replays_then_follows_until_completed(
@@ -506,7 +613,140 @@ async def test_the_public_arena_shows_handles_and_never_emails(
     assert resp.status_code == 200, resp.text
     assert resp.headers["cache-control"] == "public, max-age=30"
     body = resp.json()
-    assert [p["slug"] for p in body["problems"]] == [seed.PROBLEM_SLUG]
+    assert sorted(p["slug"] for p in body["problems"]) == sorted(p.slug for p in CATALOG)
+    assert all(p["category"] and p["difficulty"] for p in body["problems"])
     assert body["ranked_agents"] >= 1
     assert body["leaders"] and body["leaders"][0]["rank"] == 1
     assert "@" not in resp.text
+
+
+# Eval-rule versions ------------------------------------------------------------------
+
+OWNER = seed.sid("user", seed.OWNER)
+
+
+def owner_headers(stack: Stack) -> dict[str, str]:
+    return {"Authorization": f"Bearer {stack.token(OWNER, seed.OWNER)}"}
+
+
+async def test_contestants_cannot_see_or_change_rules(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    assert (
+        await client.get(f"/v1/problems/{PROBLEM}/rules", headers=user.headers)
+    ).status_code == 403
+    saved = await client.post(
+        f"/v1/problems/{PROBLEM}/rules",
+        json={"spec": seed.EVAL_RULE_V1},
+        headers=user.headers,
+    )
+    assert saved.status_code == 403
+
+
+async def test_a_rule_is_saved_calibrated_then_activated(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    h = owner_headers(stack)
+    base = f"/v1/problems/{PROBLEM}/rules"
+    listed = (await client.get(base, headers=h)).json()
+    assert [v["status"] for v in listed["versions"]][-1] == "active"
+    active_before = next(v["version"] for v in listed["versions"] if v["status"] == "active")
+
+    # A rule that only checks for the keys passes garbage: calibration catches it.
+    lax = {
+        "grading": {
+            "gates": [
+                {
+                    "type": "json_schema",
+                    "schema": {
+                        "type": "object",
+                        "required": ["vendor", "date", "total", "currency"],
+                    },
+                }
+            ],
+            "judge": None,
+        }
+    }
+    saved = await client.post(base, json={"spec": lax, "note": "keys only"}, headers=h)
+    assert saved.status_code == 201, saved.text
+    lax_v = saved.json()["version"]
+    assert saved.json()["status"] == "draft" and saved.json()["author"]
+    blocked = await client.post(f"{base}/{lax_v}/activate", headers=h)
+    assert blocked.status_code == 409 and "calibrate" in blocked.json()["detail"]
+    cal = (await client.post(f"{base}/{lax_v}/calibrate", headers=h)).json()
+    assert not cal["passed"] and cal["confusion"]["pf"] > 0
+    assert any(m["answer"] == "all-wrong" for m in cal["misses"])
+    assert (await client.post(f"{base}/{lax_v}/activate", headers=h)).status_code == 409
+
+    # The seed rule, saved again, calibrates cleanly and replaces the active version.
+    strict = await client.post(
+        base, json={"spec": seed.EVAL_RULE_V1, "note": "same gates"}, headers=h
+    )
+    v = strict.json()["version"]
+    cal = (await client.post(f"{base}/{v}/calibrate", headers=h)).json()
+    assert cal["passed"] and cal["agreement"] == 1.0 and cal["misses"] == []
+    page = await client.post(f"{base}/{v}/activate", headers=h)
+    assert page.status_code == 200, page.text
+    statuses = {x["version"]: x["status"] for x in page.json()["versions"]}
+    assert statuses[v] == "active" and statuses[active_before] == "retired"
+
+    # New submissions are judged under the new version.
+    user = await sign_up(stack, seeded, client)
+    sid = (await submit(client, user, mode="run")).json()["submission_id"]
+    async with seeded.connect() as c:
+        pinned = (
+            await c.execute(
+                text(
+                    "SELECT r.version FROM judging.submissions s"
+                    " JOIN authoring.eval_rules r ON r.id = s.eval_rule_id WHERE s.id = :s"
+                ),
+                {"s": sid},
+            )
+        ).scalar_one()
+    assert pinned == v
+
+
+async def test_a_rule_the_grader_cannot_run_is_refused(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    h = owner_headers(stack)
+    base = f"/v1/problems/{PROBLEM}/rules"
+    judge = {"grading": {"gates": [{"type": "json_schema", "schema": {}}], "judge": {"model": "x"}}}
+    assert (await client.post(base, json={"spec": judge}, headers=h)).status_code == 422
+    regex = {"grading": {"gates": [{"type": "regex", "pattern": "x"}]}}
+    assert (await client.post(base, json={"spec": regex}, headers=h)).status_code == 422
+    no_fields = {"grading": {"gates": [{"type": "json_fields"}]}}
+    assert (await client.post(base, json={"spec": no_fields}, headers=h)).status_code == 422
+
+
+# Contests ------------------------------------------------------------------------------
+
+
+async def test_a_contest_submit_lands_on_the_contest_standings(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    contest = str(seed.sid("contest", seed.TENANT, seed.CONTEST_SLUG))
+    detail = (await client.get(f"/v1/contests/{contest}", headers=user.headers)).json()
+    problem = detail["problems"][0]
+    assert (problem["label"], detail["phase"]) == ("A", "running")
+
+    body = {"problem_id": problem["problem_id"], "mode": "submit", "prompt": PROMPT}
+    # While the contest runs, its problems take contest submits only.
+    practice = await client.post("/v1/submissions", headers=user.headers, json=body)
+    assert practice.status_code == 404
+    resp = await client.post(
+        "/v1/submissions", headers=user.headers, json=body | {"contest_id": contest}
+    )
+    assert resp.status_code == 202, resp.text
+    done = await finished(client, user, resp.json()["submission_id"])
+    assert (done["status"], done["score"]) == ("COMPLETED", 100.0)
+
+    board = (await client.get(f"/v1/contests/{contest}/standings", headers=user.headers)).json()
+    [mine] = [r for r in board["rows"] if r["you"]]
+    assert mine["solved"] == 1
+    assert mine["cells"][0]["accepted"] is True
+    assert mine["cells"][0]["submits"] == 1
+    assert mine["penalty"] == mine["cells"][0]["accepted_minute"] >= 0
+    assert "@" not in json.dumps(board)

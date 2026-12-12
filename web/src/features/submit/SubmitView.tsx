@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -17,36 +18,40 @@ import {
 } from "@/components";
 import { api } from "@/lib/client/api";
 import { local } from "@/lib/client/storage";
-import type { Problem, Snapshot, Standing, SubmissionAccepted } from "@/lib/api/types";
+import type { ContestPhase, Problem, Snapshot, Standing, SubmissionAccepted, SubmissionIn } from "@/lib/api/types";
 import { score100 } from "@/lib/format";
 
 import { SampleRun } from "./SampleRun";
 import styles from "./SubmitView.module.css";
 
 type Mode = "prompt" | "code";
-type Draft = { prompt: string; code: string; model: string };
+type Draft = { prompt: string; code: string; model: string; temperature: number };
 
-const STARTER: Omit<Draft, "model"> = {
+const STARTER: Pick<Draft, "prompt" | "code"> = {
   prompt:
-    "# system prompt\nYou extract structured fields from messy text.\n\nReturn only a JSON object with the keys the task asks for.\nUse ISO 8601 dates and ISO 4217 currency codes.\nNumbers are plain JSON numbers, without separators or symbols.\n",
-  code: 'from orqen import Agent\n\nagent = Agent(model="claude-haiku-4-5", temperature=0.0)\n\ndef solve(task):\n    return agent.run(task["text"])\n',
+    "# system prompt\nEach message is one task input, as JSON.\nFollow the task statement exactly.\n\nReply with only the JSON object the statement asks for:\nno prose and no code fence.\n",
+  code: 'from orqen import Agent\n\nagent = Agent(model="claude-haiku-4-5", temperature=0.0)\n\ndef solve(task):\n    return agent.run(task)\n',
 };
 
 const REFUSAL: Record<number, [string, string]> = {
   402: ["402", "your plan has no submissions left: the free trial includes one"],
   429: ["429", "rate limit reached"],
   403: ["403", "your account isn't set up yet; sign out and in again"],
-  404: ["404", "this problem isn't open for submissions"],
+  404: ["404", "this problem isn't open for submissions; a problem in a running contest takes submits from its contest page"],
 };
 
-type Props = { problem: Problem; leaderboard: Standing[] };
+/** The contest a problem was opened from (`?contest=`); its submits carry the contest id. */
+export type ContestEntry = { contestId: string; title: string; label: string; phase: ContestPhase };
+
+type Props = { problem: Problem; leaderboard: Standing[]; contest?: ContestEntry | null };
 
 /** The submission screen (route /p/:id/submit): statement on the left, editor on the right. */
-export function SubmitView({ problem, leaderboard }: Props) {
+export function SubmitView({ problem, leaderboard, contest = null }: Props) {
   const router = useRouter();
   const key = `orqen:draft:${problem.problem_id}`;
   const [mode, setMode] = useState<Mode>("prompt");
-  const [draft, setDraft] = useState<Draft>({ ...STARTER, model: problem.limits.models[0] });
+  const { models, max_temperature: maxTemperature } = problem.limits;
+  const [draft, setDraft] = useState<Draft>({ ...STARTER, model: models[0], temperature: 0 });
   const [busy, setBusy] = useState<"run" | "submit" | null>(null);
   const [error, setError] = useState<[string, string] | null>(null);
   const [run, setRun] = useState<Snapshot | null>(null);
@@ -57,10 +62,17 @@ export function SubmitView({ problem, leaderboard }: Props) {
   // Restore, then autosave the draft locally (the server has no drafts yet).
   useEffect(() => {
     const saved = local.get<Draft>(key);
+    if (!saved) return;
+    // The problem's limits may have changed since the draft was saved.
+    const restored = {
+      ...saved,
+      model: models.includes(saved.model) ? saved.model : models[0],
+      temperature: Math.min(Math.max(Number(saved.temperature) || 0, 0), maxTemperature),
+    };
     // Local storage exists only in the browser, so the saved draft loads after hydration.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (saved) setDraft((d) => ({ ...d, ...saved }));
-  }, [key]);
+    setDraft((d) => ({ ...d, ...restored }));
+  }, [key, models, maxTemperature]);
   useEffect(() => {
     const t = setTimeout(() => local.set(key, draft), 400);
     idem.current = null; // an edited draft is a new submission
@@ -76,10 +88,20 @@ export function SubmitView({ problem, leaderboard }: Props) {
       setBusy(kind);
       setError(null);
       idem.current ??= crypto.randomUUID();
+      const body: SubmissionIn = {
+        problem_id: problem.problem_id,
+        mode: kind,
+        kind: "prompt",
+        prompt: draft.prompt,
+        model: draft.model,
+        temperature: draft.temperature,
+        // Only a running contest takes submits; after it ends the problem is practice again.
+        contest_id: contest?.phase === "running" ? contest.contestId : null,
+      };
       const res = await api<SubmissionAccepted>("v1/submissions", {
         method: "POST",
         idempotencyKey: kind === "submit" ? idem.current : undefined,
-        body: { problem_id: problem.problem_id, mode: kind, kind: "prompt", prompt: draft.prompt, model: draft.model },
+        body,
       });
       if (!res.ok) {
         setError(REFUSAL[res.status] ? [REFUSAL[res.status][0], `${REFUSAL[res.status][1]} · ${res.detail}`] : [String(res.status || "net"), res.detail]);
@@ -94,7 +116,7 @@ export function SubmitView({ problem, leaderboard }: Props) {
       if (snap.ok) setRun(snap.data);
       setBusy(null);
     },
-    [busy, mode, draft, problem.problem_id, router],
+    [busy, mode, draft, problem.problem_id, contest, router],
   );
 
   return (
@@ -108,6 +130,17 @@ export function SubmitView({ problem, leaderboard }: Props) {
         }}
       >
         <div className={styles.progress} style={{ transform: `scaleX(${progress})` }} aria-hidden="true" />
+        {contest && (
+          <div className={styles.contest}>
+            <Notice tone="info" tag={contest.label}>
+              {contest.phase === "running" ? "submitting to " : "from "}
+              <Link href={`/c/${contest.contestId}/standings`}>{contest.title}</Link>
+              {contest.phase === "running"
+                ? ": submits are ranked on its standings"
+                : `, which has ${contest.phase === "ended" ? "ended: this is a practice submit" : "not started"}`}
+            </Notice>
+          </div>
+        )}
         <div className={styles.head}>
           <span className={styles.code}>{problem.slug}</span>
           <h1 className={styles.title}>{problem.title}</h1>
@@ -122,6 +155,7 @@ export function SubmitView({ problem, leaderboard }: Props) {
           tokenBudget={problem.limits.token_budget}
           maxSteps={problem.limits.max_steps}
           models={problem.limits.models}
+          temperature={maxTemperature > 0 ? `0 – ${maxTemperature}` : "0 fixed"}
         />
         <div className={styles.body}>
           <Reveal as="section">
@@ -188,11 +222,28 @@ export function SubmitView({ problem, leaderboard }: Props) {
               value={draft.model}
               onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))}
             >
-              {problem.limits.models.map((m) => (
+              {models.map((m) => (
                 <option key={m}>{m}</option>
               ))}
             </select>
           </label>
+          {maxTemperature > 0 && (
+            <label className={styles.dim}>
+              temp{" "}
+              <input
+                className={styles.temperature}
+                type="number"
+                min={0}
+                max={maxTemperature}
+                step={0.1}
+                value={draft.temperature}
+                onChange={(e) => {
+                  const t = Math.min(Math.max(Number(e.target.value) || 0, 0), maxTemperature);
+                  setDraft((d) => ({ ...d, temperature: t }));
+                }}
+              />
+            </label>
+          )}
         </div>
         <div className={styles.editor}>
           <CodeEditor

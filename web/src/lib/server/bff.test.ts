@@ -15,6 +15,17 @@ describe("the /api/gw allow-list", () => {
     expect(match("GET", "v1/problems/not-a-uuid")).toBeUndefined();
   });
 
+  it("passes the rule routes and nothing around them", () => {
+    expect(match("GET", `v1/problems/${ID}/rules`)).toBeDefined();
+    expect(match("POST", `v1/problems/${ID}/rules`)).toBeDefined();
+    expect(match("POST", `v1/problems/${ID}/rules/3/calibrate`)).toBeDefined();
+    expect(match("POST", `v1/problems/${ID}/rules/12/activate`)).toBeDefined();
+    expect(match("GET", `v1/problems/${ID}/rules/3/calibrate`)).toBeUndefined();
+    expect(match("POST", `v1/problems/${ID}/rules/0/activate`)).toBeUndefined();
+    expect(match("POST", `v1/problems/${ID}/rules/3/retire`)).toBeUndefined();
+    expect(match("POST", `v1/problems/${ID}/rules/../../me`)).toBeUndefined();
+  });
+
   it("forwards only the query keys a route names", () => {
     const rule = match("GET", "v1/submissions")!;
     expect(forwardQuery(rule, new URLSearchParams("limit=5&debug=1"))).toBe("?limit=5");

@@ -99,6 +99,14 @@
   color: var(--fg);
   cursor: pointer;
 }
+.temperature {
+  width: 4.5ch;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  color: var(--fg);
+  font: inherit;
+}
 .editor {
   flex: 1;
   min-height: 0;
@@ -148,4 +156,7 @@
   .editor {
     min-height: 320px;
   }
+}
+.contest {
+  padding: 10px var(--gutter-wide) 0;
 }

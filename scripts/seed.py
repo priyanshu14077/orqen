@@ -1,6 +1,7 @@
 """Seed a development database: the single `orqen` tenant, the platform owner as its
-admin and the author of one starter problem (3 sample and 5 hidden tests plus an active
-eval rule), and two contestants on a free trial.
+admin and the author of every problem in `scripts.catalog` (each with sample and
+hidden tests and an active eval rule), two contestants on a free trial, and one
+published demo contest.
 
 Users come from an `AuthProvider`. Against Supabase, `SupabaseAuth` creates them in
 Supabase Auth through the admin API, and their Auth ids become `users.id`. Against
@@ -27,13 +28,18 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from orqen_core.db import make_engine
 from orqen_core.models import Role
 from orqen_core.settings import get_settings
+from scripts.catalog import CATALOG, MODEL, ProblemSpec
+from scripts.catalog.extraction import INVOICE_EXTRACTOR
 
 SEED_PASSWORD = os.environ.get("ORQEN_SEED_PASSWORD", "orqen-dev-password")
 TENANT = "orqen"
 OWNER = "owner@orqen.test"
 CONTESTANTS = ("alice@orqen.test", "bob@orqen.test")
-PROBLEM_SLUG = "invoice-extractor"
-MODEL = "claude-haiku-4-5"
+
+# The demo contest. While it runs, its problems take contest submits only, so the
+# starter problem stays out of it: the practice flow and its tests keep working.
+CONTEST_SLUG = "weekly-1"
+CONTEST_PROBLEMS = ("contact-card", "ticket-triage", "date-normalizer", "order-total")
 
 
 def sid(*parts: str) -> UUID:
@@ -41,72 +47,14 @@ def sid(*parts: str) -> UUID:
     return uuid5(NAMESPACE_URL, "orqen-seed:" + ":".join(parts))
 
 
-STATEMENT = """\
-Extract `vendor`, `date` (ISO 8601), `total` (number) and `currency` (ISO 4217)
-from messy invoice text. Return a JSON object with exactly those four keys.
-"""
-
-# (text, expected, is_sample)
-TESTS: list[tuple[str, dict[str, Any], bool]] = [
-    (
-        "INVOICE #1182 from Northwind Traders, dated 3 March 2026. Amount due: $1,240.50",
-        {"vendor": "Northwind Traders", "date": "2026-03-03", "total": 1240.5, "currency": "USD"},
-        True,
-    ),
-    (
-        "Rechnung - Müller GmbH - 12.01.2026 - Gesamt 89,90 EUR",
-        {"vendor": "Müller GmbH", "date": "2026-01-12", "total": 89.9, "currency": "EUR"},
-        True,
-    ),
-    (
-        "bill from tata consultancy dt 2026-02-28 total INR 45,000",
-        {"vendor": "Tata Consultancy", "date": "2026-02-28", "total": 45000, "currency": "INR"},
-        True,
-    ),
-    (
-        "Contoso Ltd | Inv 77 | 15/04/2026 | GBP 312.00 incl. VAT",
-        {"vendor": "Contoso Ltd", "date": "2026-04-15", "total": 312.0, "currency": "GBP"},
-        False,
-    ),
-    (
-        "Payment request: Initech, May 1st 2026, total due 7.5k USD",
-        {"vendor": "Initech", "date": "2026-05-01", "total": 7500, "currency": "USD"},
-        False,
-    ),
-    (
-        "¥98,000 — Sakura Shoji K.K. — 2026年6月10日",
-        {"vendor": "Sakura Shoji K.K.", "date": "2026-06-10", "total": 98000, "currency": "JPY"},
-        False,
-    ),
-    (
-        "Umbrella Corp invoice. Subtotal 100 CAD, tax 13 CAD, TOTAL 113 CAD. Date: 2026-07-07",
-        {"vendor": "Umbrella Corp", "date": "2026-07-07", "total": 113, "currency": "CAD"},
-        False,
-    ),
-    (
-        "From: Hooli <billing@hooli.example> Sent 2026-08-19. Your total is AUD 64.20",
-        {"vendor": "Hooli", "date": "2026-08-19", "total": 64.2, "currency": "AUD"},
-        False,
-    ),
+# The starter problem every seeded tenant gets; tests refer to it by these names.
+STARTER = INVOICE_EXTRACTOR
+PROBLEM_SLUG = STARTER.slug
+STATEMENT = STARTER.statement
+TESTS: list[tuple[dict[str, Any], dict[str, Any], bool]] = [
+    (c.input, c.expected, c.sample) for c in STARTER.cases
 ]
-
-EVAL_RULE_V1: dict[str, Any] = {
-    "grading": {
-        "gates": [
-            {
-                "type": "json_schema",
-                "schema": {
-                    "type": "object",
-                    "required": ["vendor", "date", "total", "currency"],
-                },
-            },
-            {"type": "json_fields", "fields": ["date", "currency"]},
-            {"type": "numeric_tolerance", "field": "total", "abs_tol": 0.01},
-        ],
-        "judge": None,
-        "pass_threshold": 1.0,
-    }
-}
+EVAL_RULE_V1: dict[str, Any] = STARTER.rule
 
 
 class AuthProvider(Protocol):
@@ -168,7 +116,7 @@ MODEL_PRICES = [(MODEL, datetime(2025, 10, 15, tzinfo=UTC), 1.00, 5.00)]
 
 async def seed(conn: AsyncConnection, auth: AuthProvider) -> None:
     """The platform: model prices, the `orqen` tenant, its owner, two contestants and
-    one problem."""
+    the problem catalog."""
     for model, effective_from, input_price, output_price in MODEL_PRICES:
         await insert(
             conn,
@@ -180,7 +128,55 @@ async def seed(conn: AsyncConnection, auth: AuthProvider) -> None:
                 "output_usd_per_mtok": output_price,
             },
         )
-    await seed_tenant(conn, auth, TENANT, "Orqen", OWNER, CONTESTANTS, platform_owner=True)
+    tenant_id = await seed_tenant(
+        conn, auth, TENANT, "Orqen", OWNER, CONTESTANTS, platform_owner=True, problems=CATALOG
+    )
+    await add_contest(conn, tenant_id, TENANT, CONTEST_SLUG, CONTEST_PROBLEMS)
+
+
+async def add_contest(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    tenant_slug: str,
+    slug: str,
+    problem_slugs: tuple[str, ...],
+) -> UUID:
+    """A published contest holding `problem_slugs` as A, B, C... It starts an hour before
+    the first seed and runs for a week. A later seed keeps it as it is, so its standings
+    survive reseeding; once it ends, its problems return to the practice archive."""
+    if STARTER.slug in problem_slugs:
+        raise ValueError("the starter problem must stay in the practice archive")
+    contest_id = sid("contest", tenant_slug, slug)
+    now = datetime.now(UTC)
+    await insert(
+        conn,
+        "competition.contests",
+        {
+            "id": contest_id,
+            "tenant_id": tenant_id,
+            "slug": slug,
+            "title": "Weekly #1",
+            "description_md": "Four problems from the catalog. Ranked ICPC-style: most "
+            "accepted first, then the lowest penalty.",
+            "starts_at": now - timedelta(hours=1),
+            "ends_at": now + timedelta(days=7),
+            "penalty_minutes": 20,
+            "visibility": "published",
+        },
+    )
+    for ordinal, problem_slug in enumerate(problem_slugs, start=1):
+        await insert(
+            conn,
+            "competition.contest_problems",
+            {
+                "tenant_id": tenant_id,
+                "contest_id": contest_id,
+                "problem_id": sid("problem", tenant_slug, problem_slug),
+                "label": chr(ord("A") + ordinal - 1),
+                "ordinal": ordinal,
+            },
+        )
+    return contest_id
 
 
 async def seed_tenant(
@@ -192,12 +188,14 @@ async def seed_tenant(
     contestant_emails: tuple[str, ...],
     *,
     platform_owner: bool = False,
+    problems: list[ProblemSpec] | None = None,
 ) -> UUID:
-    """A tenant with one admin who authors the starter problem, and contestants on a
-    free trial. Tests call this for a second tenant to check isolation.
+    """A tenant with one admin who authors `problems` (the starter problem by default),
+    and contestants on a free trial. Tests call this for a second tenant to check
+    isolation.
 
-    A trial starts when it is first seeded; later runs keep the existing row, so a
-    contestant whose trial has ended needs a new subscription, not a reseed.
+    A trial starts when it is first seeded. A later run keeps a running trial as it is
+    and starts a fresh one when it has ended, so reseeding revives the dev accounts.
     """
     trial_start = datetime.now(UTC)
     tenant_id = sid("tenant", slug)
@@ -206,35 +204,64 @@ async def seed_tenant(
     admin_id = await add_member(conn, auth, tenant_id, admin_email, Role.ADMIN, platform_owner)
     for email in contestant_emails:
         user_id = await add_member(conn, auth, tenant_id, email, Role.CONTESTANT)
-        await insert(
-            conn,
-            "billing.subscriptions",
-            {
-                "id": sid("subscription", slug, email),
-                "tenant_id": tenant_id,
-                "user_id": user_id,
-                "plan_id": "free_trial",
-                "status": "trialing",
-                "current_period_start": trial_start,
-                "current_period_end": trial_start + timedelta(days=7),
-            },
-        )
+        await renew_trial(conn, sid("subscription", slug, email), tenant_id, user_id, trial_start)
 
-    problem_id = sid("problem", slug, PROBLEM_SLUG)
+    for spec in problems or [STARTER]:
+        await add_problem(conn, tenant_id, slug, admin_id, spec)
+    return tenant_id
+
+
+async def renew_trial(
+    conn: AsyncConnection, sub_id: UUID, tenant_id: UUID, user_id: UUID, start: datetime
+) -> None:
+    """The seeded contestant's own subscription row: created, or restarted once it ended."""
+    await conn.execute(
+        text(
+            """
+            INSERT INTO billing.subscriptions (id, tenant_id, user_id, plan_id, status,
+                current_period_start, current_period_end)
+            VALUES (:id, :t, :u, 'free_trial', 'trialing', :start, :end)
+            ON CONFLICT (id) DO UPDATE
+                SET status = 'trialing',
+                    current_period_start = EXCLUDED.current_period_start,
+                    current_period_end = EXCLUDED.current_period_end,
+                    updated_at = now()
+                WHERE billing.subscriptions.current_period_end <= now()
+            """
+        ),
+        {
+            "id": sub_id,
+            "t": tenant_id,
+            "u": user_id,
+            "start": start,
+            "end": start + timedelta(days=7),
+        },
+    )
+
+
+async def add_problem(
+    conn: AsyncConnection, tenant_id: UUID, tenant_slug: str, admin_id: UUID, spec: ProblemSpec
+) -> None:
+    """One published problem with its active eval rule (version 1) and test cases."""
+    problem_id = sid("problem", tenant_slug, spec.slug)
+    limits = spec.effective_limits
     await insert(
         conn,
         "authoring.problems",
         {
             "id": problem_id,
             "tenant_id": tenant_id,
-            "slug": PROBLEM_SLUG,
-            "title": "Invoice Extractor",
-            "statement_md": STATEMENT,
-            "models_allowed": [MODEL],
-            "time_limit_ms": 60_000,
-            "mem_limit_mb": 256,
-            "token_budget_per_test": 8_000,
-            "max_steps": 6,
+            "slug": spec.slug,
+            "title": spec.title,
+            "statement_md": spec.statement,
+            "category": spec.category,
+            "difficulty": spec.difficulty,
+            "skills": list(spec.skills),
+            "models_allowed": list(spec.models),
+            "time_limit_ms": limits.time_limit_ms,
+            "mem_limit_mb": limits.mem_limit_mb,
+            "token_budget_per_test": limits.token_budget_per_test,
+            "max_steps": limits.max_steps,
             "visibility": "published",
             "created_by": admin_id,
         },
@@ -243,30 +270,29 @@ async def seed_tenant(
         conn,
         "authoring.eval_rules",
         {
-            "id": sid("eval_rule", slug, PROBLEM_SLUG, "1"),
+            "id": sid("eval_rule", tenant_slug, spec.slug, "1"),
             "tenant_id": tenant_id,
             "problem_id": problem_id,
             "version": 1,
-            "spec": json.dumps(EVAL_RULE_V1),
+            "spec": json.dumps(spec.rule),
             "status": "active",
             "created_by": admin_id,
         },
     )
-    for ordinal, (raw, expected, is_sample) in enumerate(TESTS, start=1):
+    for ordinal, case in enumerate(spec.cases, start=1):
         await insert(
             conn,
             "authoring.test_cases",
             {
-                "id": sid("test_case", slug, PROBLEM_SLUG, str(ordinal)),
+                "id": sid("test_case", tenant_slug, spec.slug, str(ordinal)),
                 "tenant_id": tenant_id,
                 "problem_id": problem_id,
                 "ordinal": ordinal,
-                "input": json.dumps({"text": raw}),
-                "expected": json.dumps(expected),
-                "is_sample": is_sample,
+                "input": json.dumps(case.input),
+                "expected": json.dumps(case.expected),
+                "is_sample": case.sample,
             },
         )
-    return tenant_id
 
 
 async def add_member(

@@ -115,10 +115,10 @@ const CONTEST_END = Date.parse("2027-01-01T00:00:00Z");
 export const Scoreboard: Story = () => (
   <div>
     <Countdown endsAt={CONTEST_END} />
-    <StandingsHeader problems={[{ label: "A", points: 500 }, { label: "B", points: 1000 }, { label: "C", points: 1500 }]} />
-    <StandingsRow row={{ rank: 1, handle: "kv_cache", score: 2864, tokensK: 43.1, tie: false, you: false, cells: [{ state: "solved", points: 492, tokensK: 6.2 }, { state: "solved", points: 968, tokensK: 14.1 }, { state: "solved", points: 1404, tokensK: 22.8 }] }} />
-    <StandingsRow row={{ rank: 2, handle: "alice", score: 1400, tokensK: 21.3, tie: true, you: true, cells: [{ state: "solved", points: 488, tokensK: 5.5 }, { state: "solved", points: 912, tokensK: 15.8 }, { state: "judging" }] }} />
-    <StandingsRow row={{ rank: 3, handle: "zfunc", score: 1400, tokensK: 26.4, tie: true, you: false, cells: [{ state: "solved", points: 484, tokensK: 6.1 }, { state: "failed", attempts: 2 }, { state: "none" }] }} />
+    <StandingsHeader problems={[{ label: "A" }, { label: "B" }, { label: "C" }]} />
+    <StandingsRow row={{ rank: 1, handle: "kv_cache", solved: 3, penalty: 214, tie: false, you: false, cells: [{ state: "accepted", minute: 12, rejected: 0 }, { state: "accepted", minute: 47, rejected: 1 }, { state: "accepted", minute: 135, rejected: 0 }] }} />
+    <StandingsRow row={{ rank: 2, handle: "alice", solved: 2, penalty: 96, tie: true, you: true, cells: [{ state: "accepted", minute: 20, rejected: 0 }, { state: "accepted", minute: 56, rejected: 1, flash: true }, { state: "none" }] }} />
+    <StandingsRow row={{ rank: 2, handle: "zfunc", solved: 2, penalty: 96, tie: true, you: false, cells: [{ state: "accepted", minute: 31, rejected: 0 }, { state: "rejected", attempts: 2, best: 66.7 }, { state: "accepted", minute: 65, rejected: 0 }] }} />
   </div>
 );
 

@@ -36,6 +36,21 @@ class Mode(StrEnum):
     SUBMIT = "submit"  # hidden tests, counts for the leaderboard
 
 
+class Difficulty(StrEnum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class Grading(StrEnum):
+    """What a category's problems need from the grader (authoring.categories.grading)."""
+
+    DETERMINISTIC = "deterministic"  # exact gates
+    TOOLS = "tools"  # tool calls in the harness
+    JUDGE = "judge"  # the LLM judge
+    SANDBOX = "sandbox"  # user code in a container
+
+
 class SubmissionStatus(StrEnum):
     WAITING = "WAITING"  # held back by the tenant's in-flight cap
     QUEUED = "QUEUED"

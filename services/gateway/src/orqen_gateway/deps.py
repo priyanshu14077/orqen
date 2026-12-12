@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from orqen_core.db import NotAMember, member_tx
+from orqen_core.models import Role
 from orqen_gateway.auth import AuthError, JwtVerifier, Principal
 
 # SQLSTATEs raised by the database, and what the caller sees.
@@ -96,6 +97,18 @@ class Member:
         """A transaction as the member's role; 403 when they have no membership."""
         try:
             async with member_tx(engine, self.tenant_id, self.user_id) as (c, _role):
+                yield c
+        except NotAMember as exc:
+            raise HTTPException(403, NO_ACCOUNT) from exc
+
+    @asynccontextmanager
+    async def author_tx(self, engine: AsyncEngine) -> AsyncGenerator[AsyncConnection, None]:
+        """`tx` for setters and admins only. Row-level security still decides which
+        problems a setter may touch; this refuses contestants with a clear 403."""
+        try:
+            async with member_tx(engine, self.tenant_id, self.user_id) as (c, role):
+                if role not in (Role.SETTER, Role.ADMIN):
+                    raise HTTPException(403, "only setters and admins manage eval rules")
                 yield c
         except NotAMember as exc:
             raise HTTPException(403, NO_ACCOUNT) from exc

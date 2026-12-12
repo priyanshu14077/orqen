@@ -31,6 +31,7 @@ jobs:
       ORQEN_REDIS_URL: redis://localhost:6379/0
       ORQEN_TEST_DATABASE_URL: postgresql+psycopg://orqen:orqen@localhost:5432/orqen_test
       ORQEN_TEST_REDIS_URL: redis://localhost:6379/15
+      ORQEN_EXECUTOR_RUNTIME: subprocess
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -41,6 +42,18 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest
+
+  sandbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: docker compose up -d --wait proxy-relay
+      - run: make sandbox
+      - run: uv run pytest -m sandbox tests/sandbox -v
 
   web:
     runs-on: ubuntu-latest

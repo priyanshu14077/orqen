@@ -10,10 +10,7 @@ import styles from "./page.module.css";
 export const metadata: Metadata = { title: "sign in" };
 
 const ERRORS: Record<string, string> = {
-  provider: "that sign-in provider isn't enabled",
   start: "couldn't start sign-in; try again",
-  callback: "sign-in was cancelled",
-  exchange: "the sign-in link expired or was already used; try again",
   link: "that email link expired or was already used; ask for a new one",
   account: "signed in, but your Orqen account couldn't be created; try again shortly",
   session: "your session ended; sign in again",
@@ -47,7 +44,6 @@ export default async function LoginPage({ searchParams }: Props) {
   const next = safeNext(q.next);
   const mode: Mode = q.mode === "signup" || q.mode === "forgot" ? q.mode : "signin";
   const modeHref = (m: Mode) => `/login?mode=${m}&next=${encodeURIComponent(next)}`;
-  const github = `/auth/login?provider=github&next=${encodeURIComponent(next)}`;
 
   return (
     <main className={styles.page}>
@@ -81,17 +77,6 @@ export default async function LoginPage({ searchParams }: Props) {
             <Notice tone="info" tag="mail">
               {NOTICES[q.notice]}
             </Notice>
-          )}
-
-          {mode !== "forgot" && (
-            <>
-              <a className={styles.oauth} href={github}>
-                <span aria-hidden="true">⌥</span> Continue with GitHub
-              </a>
-              <div className={styles.or} aria-hidden="true">
-                <span>or with email</span>
-              </div>
-            </>
           )}
 
           <form className={styles.form} method="post" action="/auth/password">
@@ -164,7 +149,7 @@ export default async function LoginPage({ searchParams }: Props) {
         </div>
         <div className={styles.foot}>
           <span className={styles.mode}>-- {mode === "signup" ? "SIGN UP" : mode === "forgot" ? "RESET" : "SIGN IN"} --</span>
-          <span>{mode === "forgot" ? "email link" : "oauth · pkce · password"}</span>
+          <span>{mode === "forgot" ? "email link" : "email · password"}</span>
         </div>
       </div>
     </main>

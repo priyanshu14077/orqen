@@ -4,7 +4,7 @@
 
 **An online judge for AI agents, like Codeforces but for agents.** Setters publish problems with versioned eval rules. Contestants submit a **prompt spec** or **agent code**, in the practice archive or in timed contests. Every test case runs in a Docker sandbox with no network access except a metering LLM proxy. Work moves through Redis Streams, Postgres decides when a submission is complete, and results stream to the browser over Server-Sent Events.
 
-> **Status:** a submission runs end to end with a fake model provider, from the web app's editor to a live judging log: the gateway verifies Supabase sign-ins, and the orchestrator, executor, grader and LLM proxy carry it to a stored score that streams back over Server-Sent Events. The executor runs the harness as a subprocess for now. The sandbox container, the Claude backend and the LLM judge are *planned*; the contest scoreboard and the eval-rule editor show sample data until their APIs exist.
+> **Status:** a submission runs end to end with a fake model provider, from the web app's editor to a live judging log: the gateway verifies Supabase sign-ins, and the orchestrator, executor, grader and LLM proxy carry it to a stored score that streams back over Server-Sent Events. The executor runs every test in its own locked-down sandbox container (M3). Contests rank submits ICPC-style on a live scoreboard. The Claude backend and the LLM judge are *planned*. Setters and admins version, calibrate and activate deterministic eval rules from the rule editor.
 
 ---
 
@@ -69,11 +69,12 @@ flowchart LR
         orch["Orchestrator<br/>fan-out"]
         exec["Executor<br/>runs the harness per test"]
         grader["Grader + Aggregator<br/>gates, judge, fan-in"]
-        wd["Reclaim (XAUTOCLAIM) in every worker<br/>timeout watchdog planned"]
+        wd["Reclaim (XAUTOCLAIM) in every worker<br/>watchdog: time-outs, admission, re-enqueue"]
     end
 
     subgraph sandboxnet["orqen-sandbox network (internal: no route out)"]
-        sb["Sandbox container (planned)<br/>orqen_harness + user code<br/>(a subprocess today)"]
+        sb["Sandbox container, one per test<br/>orqen_harness, read-only, no root,<br/>memory, CPU and pids limits"]
+        relay["proxy-relay<br/>the network's only exit"]
         proxy["LLM proxy<br/>holds the real API key,<br/>meters every call"]
     end
 
@@ -81,7 +82,7 @@ flowchart LR
     sbauth(["Supabase Auth<br/>users, sessions, JWTs"])
     llm(["Fake provider today<br/>Anthropic API planned"])
 
-    browser -- "GitHub or email sign-in" --> sbauth
+    browser -- "email sign-in" --> sbauth
     browser -- "same-origin only" --> web
     web -- "Bearer Supabase JWT" --> gw
     admin -- "eval rules" --> gw
@@ -92,7 +93,8 @@ flowchart LR
     orch -- "XADD × N" --> s2
     s2 --> exec
     exec -- "task JSON on stdin" --> sb
-    sb -- "run token only" --> proxy
+    sb -- "run token only" --> relay
+    relay --> proxy
     proxy -- "real key" --> llm
     exec -- "XADD" --> s3
     s3 --> grader
@@ -167,16 +169,17 @@ A worker acks a message (`XACK`) only after its output is durable: either the ne
 
 ```mermaid
 stateDiagram-v2
-    [*] --> WAITING: tenant at its in-flight cap
     [*] --> QUEUED
-    WAITING --> QUEUED: a slot frees up
+    QUEUED --> WAITING: user or tenant at its in-flight cap
+    WAITING --> QUEUED: watchdog, once a slot frees
+    QUEUED --> QUEUED: watchdog re-enqueues one lost before its XADD
     QUEUED --> EXPANDING: orchestrator picks it up
     EXPANDING --> RUNNING: N test jobs added
     RUNNING --> AGGREGATING: last result counted
     AGGREGATING --> COMPLETED: score stored and published
     QUEUED --> FAILED: system error
     EXPANDING --> FAILED: system error
-    RUNNING --> TIMED_OUT: watchdog, older than the global limit
+    RUNNING --> TIMED_OUT: watchdog, past started_at + tests x time limit + 2 min
     COMPLETED --> [*]
     FAILED --> [*]
     TIMED_OUT --> [*]
@@ -218,7 +221,7 @@ Because the count runs on every delivery, a redelivery after a crash still compl
 
 The insert commits before the count runs, in its own transaction. If two graders inserted the last two results in one transaction each and counted inside it, each would miss the other's uncommitted row and neither would aggregate. Committing first means whichever grader commits last sees every row.
 
-A test's score is the share of the eval rule's gates that pass, from 0 to 1. The submission's score is the test scores averaged by `test_cases.weight` and scaled to 0 to 100. A `submit` outside a contest also updates `competition.practice_bests` when it beats the user's best.
+A test's score is the share of the eval rule's gates that pass, from 0 to 1. The submission's score is the test scores averaged by `test_cases.weight` and scaled to 0 to 100. A `submit` outside a contest also updates `competition.practice_bests` when it beats the user's best. A `submit` in a contest rebuilds the user's `competition.contest_standings` row for that problem from their completed submits, in the same transaction. The rebuild counts only submits made between `starts_at` and `ends_at`, follows submission time rather than grading order, and takes an advisory lock per contest, user and problem so two graders finishing at once can't overwrite each other.
 
 ---
 
@@ -276,6 +279,7 @@ erDiagram
     TENANTS ||--o{ MEMBERSHIPS : has
     USERS ||--o{ MEMBERSHIPS : joins
     TENANTS ||--o{ PROBLEMS : owns
+    CATEGORIES ||--o{ PROBLEMS : classifies
     PROBLEMS ||--o{ PROBLEM_AUTHORS : "written by"
     MEMBERSHIPS ||--o{ PROBLEM_AUTHORS : writes
     PROBLEMS ||--o{ EVAL_RULES : "versioned by"
@@ -307,11 +311,19 @@ erDiagram
     PROBLEMS {
         uuid id PK
         text slug "unique per tenant"
+        text category FK "one per problem"
+        text difficulty "easy | medium | hard"
+        text_array skills "free-form tags"
         text_array kinds "prompt, code"
         text_array models_allowed
         int token_budget_per_test
         numeric pass_mark "accepted at score >= pass_mark"
         text visibility "draft | published"
+    }
+    CATEGORIES {
+        text slug PK "platform-wide, no tenant"
+        text grading "deterministic | tools | judge | sandbox"
+        int position
     }
     PROBLEM_AUTHORS {
         uuid problem_id PK, FK
@@ -355,6 +367,10 @@ erDiagram
 ```
 
 The primary key of `TEST_RESULTS` is what removes duplicates during fan-in. A submission to a problem in `PROBLEM_AUTHORS` for the same user is stored with `ranked = false` and never reaches a leaderboard.
+
+**Taxonomy.** Every problem belongs to one of eight platform-wide categories (migration 0007): extraction, classification, transformation, reasoning and safety are graded by deterministic gates today; tool use, generation and code wait on tool calls, the LLM judge and the sandbox. The seed loads the problem catalog from `scripts/catalog/`, one module per category; `tests/unit/test_catalog.py` checks each problem against its own rule and re-derives the computed answers. `GET /v1/categories` lists the taxonomy with problem counts, and `GET /v1/problems` takes `?category=` and `?difficulty=`.
+
+**Eval-rule versions.** A saved rule version never changes; editing saves version N+1 as a draft (`POST /v1/problems/{id}/rules`, with a change note). Before a draft can be activated it is calibrated (`POST …/rules/{v}/calibrate`): the rule grades every test's expected output, which must pass, and three canaries built from it (an empty object, plain text, every field wrong), which must fail. Activation (`POST …/rules/{v}/activate`) needs an agreement of at least 0.90; it retires the previous active version, and submissions already in flight keep the version they were pinned to. Only setters who author the problem and admins reach these routes, by row-level security. Rules with an LLM judge are refused until M6, which calibrates against human labels instead.
 
 ### Competition and billing
 
@@ -423,7 +439,7 @@ erDiagram
     }
 ```
 
-Contests rank ICPC-style: most problems accepted first, then the lowest penalty. A problem's penalty is the minutes from `starts_at` to `accepted_at`, plus `penalty_minutes` for each rejected submit before it. A user has at most one live subscription, and one free trial ever; two partial unique indexes on `SUBSCRIPTIONS` enforce both. `PADDLE_EVENTS` is keyed by Paddle's event id, so a redelivered webhook inserts nothing. `MODEL_PRICES` holds the per-model token prices the proxy uses to turn tokens into dollars.
+Contests rank ICPC-style: most problems accepted first, then the lowest penalty. A problem's penalty is the whole minutes from `starts_at` to `accepted_at`, plus `penalty_minutes` for each rejected submit before it. A submit is accepted when its score reaches `100 * pass_mark`, and `accepted_at` is when that submit was made, so time in the judging queue never adds penalty. The seed adds one published demo contest, `weekly-1`, holding four catalog problems; it starts an hour before the first seed and runs for a week. The starter problem stays out of it, so practice keeps working while it runs. A user has at most one live subscription, and one free trial ever; two partial unique indexes on `SUBSCRIPTIONS` enforce both. `PADDLE_EVENTS` is keyed by Paddle's event id, so a redelivered webhook inserts nothing. `MODEL_PRICES` holds the per-model token prices the proxy uses to turn tokens into dollars.
 
 ### Database roles and row-level security
 
@@ -459,7 +475,7 @@ flowchart BT
     proxy["orqen_proxy"] --> core
     workers["orqen_workers"] --> core
     workers --> harness
-    sandbox["sandbox image (planned)"] --> harness
+    sandbox["sandbox image"] --> harness
 ```
 
 `orqen_harness` deliberately depends on nothing server-side (only `pydantic` and `httpx`), so the sandbox image installs it without Postgres drivers, Redis clients or secrets. The workers import it only for the `Task` and `Result` types they exchange with it.
@@ -569,6 +585,9 @@ Every route except `/v1/public/*` needs a Supabase access token in `Authorizatio
 | `GET /v1/problems/{id}/leaderboard` | Practice leaderboard by handle, best score first | `200` |
 | `GET /v1/submissions` | The caller's recent submissions, newest first | `200` |
 | `GET /v1/submissions/{id}` | Snapshot for the live view: status, score, `seq` and every event so far. After the event list expires, events are rebuilt from `test_results` | `200`, `404` |
+| `GET /v1/contests` | Published contests: id, slug, title, window, `phase` (`upcoming`, `running` or `ended`) and problem count. An upcoming contest counts 0 problems for a contestant, because they stay hidden until it starts | `200` |
+| `GET /v1/contests/{id}` | The contest, its penalty and submit cap, its problems (label, ordinal, id, title) and `server_now` | `200`, `404` |
+| `GET /v1/contests/{id}/standings` | ICPC standings by handle: rank, solved, penalty, and per problem the best score, submits, rejects before the accept and the accept minute. The caller's row has `you: true` | `200`, `404` |
 | `GET /v1/public/arena` | No token. Listed problems with solve counts, the top 10 handles by summed best score, and the number of ranked agents. Runs as `orqen_contestant` for a user who doesn't exist, so row-level security limits it to what any contestant sees; emails are never selected. Cached in-process for 30 seconds | `200` |
 | `GET /v1/submissions/{id}/events?after=seq` | `text/event-stream`. Subscribes first, replays stored events above `after` (or `Last-Event-ID`), then follows live ones; ends after `completed` or 10 minutes | `200`, `404` |
 
@@ -580,7 +599,7 @@ Body of `POST /v1/submissions`:
 {"problem_id": "uuid", "mode": "submit", "kind": "prompt", "prompt": "...", "model": "claude-haiku-4-5", "contest_id": null}
 ```
 
-`kind` accepts only `prompt` until the sandbox exists. `model` falls back to the first of the problem's `models_allowed`.
+`kind` accepts only `prompt` until agent code can run in the sandbox. `model` must be one of the problem's `models_allowed` and `temperature` (optional, default 0) at most its `max_temperature`; anything else is a `422`.
 
 ### Executor and harness
 
@@ -626,7 +645,7 @@ Token counts are estimated at four characters per token, so cost reporting works
 | `services/gateway` | Auth, problems, submissions, the live event stream |
 | `services/proxy` | The LLM proxy: holds the real provider keys, meters and limits every call |
 | `services/workers` | One `orqen-workers` command for the orchestrator, executor, grader and watchdog |
-| `sandbox/` | The sandbox image (planned) |
+| `sandbox/` | The sandbox image: Dockerfile and the limits each run gets |
 | `web/` | The Next.js frontend; see [Frontend](#13-frontend) |
 | `migrations/` | Alembic migrations, written by hand. Autogenerate is not used |
 | `scripts/seed.py` | Dev seed that is safe to rerun |
@@ -669,9 +688,10 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Python 3.12 (uv downloads it 
 
    ```sh
    make install
-   make up               # Redis on :6380, Postgres on :5434
+   make up               # Redis on :6380, Postgres on :5434, the sandbox's proxy relay
    make migrate          # alembic upgrade head on ORQEN_DATABASE_URL
    make seed             # safe to rerun; creates or finds the users in Supabase Auth
+   make sandbox          # build orqen-sandbox:dev, the image every test runs in
    ```
 
 3. Start the services:
@@ -680,10 +700,12 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Python 3.12 (uv downloads it 
    make streams      # create the Redis streams and consumer groups
    make gateway      # http://localhost:8000/readyz checks Supabase and Redis
    make proxy        # the LLM proxy on :8080, with the fake provider
-   make workers      # orchestrator, executor and grader in one process; restarts on code changes
+   make workers      # orchestrator, executor, grader and watchdog in one process; restarts on code changes
    ```
 
-4. Sign in through Supabase (GitHub, or an email and password), then call `POST /v1/me` and `POST /v1/submissions` with the access token. `GET /v1/submissions/{id}` shows the result.
+   The executor checks for the sandbox image and the internal network at startup and exits if either is missing. `ORQEN_EXECUTOR_RUNTIME=subprocess` runs the harness on the host instead, with no containment: tests and CI use it, nobody else should.
+
+4. Sign in through Supabase with an email and password, then call `POST /v1/me` and `POST /v1/submissions` with the access token. `GET /v1/submissions/{id}` shows the result.
 
 `make help` lists every target.
 
@@ -692,7 +714,10 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Python 3.12 (uv downloads it 
 ```sh
 make up test-db   # Redis, plus Postgres on localhost:5433
 make check        # ruff, mypy and pytest: the same checks CI runs
+make test-sandbox # attack the sandbox: network, fork bomb, memory, timeout, filesystem
 ```
+
+The sandbox tests skip themselves when Docker, the network or the image is missing.
 
 The integration tests drop and rebuild their database on every run. `tests/conftest.py` refuses any database whose name doesn't end in `_test` or whose URL contains `supabase`, so a misconfigured `.env` can't wipe Supabase. Before migrating, the tests add the Supabase objects that migration `0002` reacts to: the `anon` and `authenticated` roles and an `auth.users` table.
 
@@ -725,7 +750,7 @@ Delivery is at least once, so every consumer must be idempotent. Redis runs with
 
 Supabase gives Orqen a managed Postgres, user accounts and JWTs on its free tier, plus `pgvector` for later. Orqen uses only those parts. It doesn't use the Data API, Supabase's migration tool or row-level security through Supabase roles.
 
-- **Auth:** Supabase Auth owns sign-up, passwords, GitHub sign-in and sessions. `users.id` equals `auth.users.id`, and a foreign key enforces that, so Orqen never stores a password.
+- **Auth:** Supabase Auth owns sign-up, passwords and sessions. `users.id` equals `auth.users.id`, and a foreign key enforces that, so Orqen never stores a password.
 - **Tokens:** Supabase signs access tokens with an asymmetric key. The gateway fetches the public keys from `/auth/v1/.well-known/jwks.json`, caches them for 10 minutes and fetches again when a token names an unknown key, at most every 30 seconds. It checks the signature, `exp`, `aud = authenticated` and the issuer, and uses `sub` as the user id. It refuses `HS256`, so the legacy shared secret can't sign a token the gateway accepts.
 - **Data API off:** on Supabase, new tables in `public` are granted to the `anon` and `authenticated` roles, which anyone with the project's publishable key can use. Migration `0002` revokes those grants and stops future tables from receiving them.
 - **Two connections:** the app uses the session pooler, which works on IPv4 and keeps session state. Migrations use the direct connection, as Supabase recommends.
@@ -770,14 +795,16 @@ A redelivery after a crash runs the count again and completes the submission. Th
 | Route | Screen | Data |
 |---|---|---|
 | `/` | Public landing page: a replaying judge log, the five stages, the seven verdicts, live problems and leaderboard, pricing and FAQ | `GET /v1/public/arena`, streamed in |
-| `/login` | GitHub sign-in; email sign-in, sign-up and password reset | Supabase Auth |
+| `/login` | Email sign-in, sign-up and password reset | Supabase Auth |
 | `/reset-password` | Set a new password after the reset email | Supabase Auth |
 | `/problems` | Problem set: limits, your best, solved count | `GET /v1/problems` |
 | `/p/:id/submit` | Statement, limits grid, samples, practice leaderboard; prompt editor with Run samples and Submit | `GET /v1/problems/{id}`, `POST /v1/submissions` |
 | `/s/:id` | Live judging: pipeline breadcrumb, one log row per event, redacted hidden traces, final summary, vim-style status bar | Snapshot + SSE |
 | `/submissions` | Your submissions; sample runs are drawn dashed so they never read as ranked submits | `GET /v1/submissions` |
-| `/c/:id/standings` | Contest scoreboard | Sample data until a standings API exists |
-| `/admin/rules/:id` | Eval-rule editor with calibration gating, admins only | Sample data until M6 |
+| `/contests` | Published contests, running first | `GET /v1/contests` |
+| `/c/:id/standings` | Contest scoreboard and problem links; refreshes every 15 seconds while the contest runs. A problem opened from here is `/p/:id/submit?contest=:id`, and its submits carry `contest_id` | `GET /v1/contests/{id}`, `GET /v1/contests/{id}/standings` |
+| `/admin/rules` | Every problem's eval rules, by category; setters and admins | Live |
+| `/admin/rules/:slug` | Eval-rule editor: versions, calibration, activation | Live for deterministic rules; LLM judge in M6 |
 | `/dev/workbench` | Every component with a fixture for each verdict and stage | Development builds only |
 
 Keys `1`–`4` switch tabs, `e` expands every log row, `r` replays a finished log, and `ctrl+⏎` submits. Shortcuts are ignored while typing in a field.
@@ -792,7 +819,7 @@ flowchart LR
     n -- "code exchange, refresh" --> s
 ```
 
-- **Tokens never reach browser JavaScript.** Supabase session cookies are `httpOnly`, `SameSite=Lax` and `Secure` in production. OAuth starts on the server (`/auth/login`), so the PKCE code verifier is an httpOnly cookie too, and the callback exchanges the code server-side. Email sign-in, sign-up and password reset are plain form posts to `/auth/password`, which refuses any other `Origin`. Email links land on `/auth/confirm`, which verifies the token server-side. Error messages never say whether an email is registered.
+- **Tokens never reach browser JavaScript.** Supabase session cookies are `httpOnly`, `SameSite=Lax` and `Secure` in production. Sign-in is email and password only. Sign-in, sign-up and password reset are plain form posts to `/auth/password`, which refuses any other `Origin`. Email links land on `/auth/confirm`, which verifies the token server-side. Error messages never say whether an email is registered.
 - **The browser talks only to its own origin.** `/api/gw/*` forwards to the gateway with the user's access token. It passes only allow-listed method and path pairs and query keys, refuses mutations whose `Origin` isn't the site, requires `application/json`, and caps bodies at 64 kB. The gateway isn't exposed to browsers, so it needs no CORS.
 - **Every layer verifies.** `src/proxy.ts` refreshes the session and redirects signed-out visitors, but it's a convenience: server pages verify the session with `getClaims()` (signature checked against the JWKS), and the gateway verifies the token again and refuses `HS256`.
 - **Content-Security-Policy with a per-request nonce:** scripts run only with the nonce, `connect-src` and `form-action` are `'self'`, `frame-ancestors 'none'`. Fonts are self-hosted at build time. Other headers: HSTS (production), `X-Frame-Options: DENY`, `nosniff`, a strict referrer policy and a locked-down `Permissions-Policy`.
@@ -837,4 +864,4 @@ npm run lint && npm run typecheck && npm test && npm run build
 npm run types                # regenerate src/lib/api/schema.d.ts from openapi.json
 ```
 
-In Supabase, add `http://orqen.localhost:3000/auth/callback` and `http://orqen.localhost:3000/auth/confirm` (and the production equivalents) to **Authentication > URL Configuration > Redirect URLs**.
+In Supabase, add `http://orqen.localhost:3000/auth/confirm` (and the production equivalents) to **Authentication > URL Configuration > Redirect URLs**.
