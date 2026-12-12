@@ -42,14 +42,14 @@
   border-color: var(--fg);
 }
 .primary {
-  background: var(--fg-bright);
-  border-color: var(--fg-bright);
-  color: var(--bg);
+  background: var(--primary-bg);
+  border-color: var(--primary-line);
+  color: var(--primary-fg);
   font-weight: 700;
 }
 .primary:hover:not(:disabled) {
-  background: #ffffff;
-  color: var(--bg);
+  background: var(--primary-hover);
+  color: var(--primary-fg);
 }
 .primary:active:not(:disabled) {
   background: var(--fg);
