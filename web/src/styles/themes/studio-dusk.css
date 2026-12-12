@@ -198,8 +198,38 @@
   }
 }
 
+/* A contest accept lands with speed lines streaking through the cell. */
+[data-theme="studio-dusk"] [data-flash="true"] {
+  position: relative;
+  overflow: hidden;
+}
+[data-theme="studio-dusk"] [data-flash="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    175deg,
+    transparent 0 5px,
+    rgb(255 244 251 / 0.22) 5px 6px,
+    transparent 6px 11px
+  );
+  animation: dusk-speed 900ms var(--ease-out) forwards;
+}
+@keyframes dusk-speed {
+  from {
+    opacity: 1;
+    translate: -100% 0;
+  }
+  to {
+    opacity: 0;
+    translate: 100% 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-theme="studio-dusk"] [data-live="true"]::after,
+  [data-theme="studio-dusk"] [data-flash="true"]::after,
   [data-theme="studio-dusk"] [data-verdict][data-landed]::before,
   [data-theme="studio-dusk"] [data-verdict][data-landed]::after {
     display: none;
