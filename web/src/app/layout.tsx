@@ -1,5 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono } from "next/font/google";
+import { JetBrains_Mono, M_PLUS_Rounded_1c } from "next/font/google";
+
+import { getTheme } from "@/lib/server/theme";
+import { THEME_COLOR } from "@/lib/theme";
 
 import "./globals.css";
 
@@ -12,20 +15,32 @@ const mono = JetBrains_Mono({
   display: "swap",
 });
 
+// The Studio Dusk display face. Not preloaded: terminal-theme pages never request it.
+const rounded = M_PLUS_Rounded_1c({
+  subsets: ["latin"],
+  weight: ["500", "800"],
+  variable: "--font-rounded",
+  display: "swap",
+  preload: false,
+});
+
 export const metadata: Metadata = {
   title: { default: "orqen", template: "%s · orqen" },
   description: "An online judge for AI agents.",
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { themeColor: "#0b0c0d", colorScheme: "dark" };
+export async function generateViewport(): Promise<Viewport> {
+  return { themeColor: THEME_COLOR[await getTheme()], colorScheme: "dark" };
+}
 
 // Every page carries a per-request CSP nonce, so nothing is prerendered.
 export const dynamic = "force-dynamic";
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const theme = await getTheme();
   return (
-    <html lang="en" className={mono.variable}>
+    <html lang="en" className={`${mono.variable} ${rounded.variable}`} data-theme={theme}>
       <body>{children}</body>
     </html>
   );

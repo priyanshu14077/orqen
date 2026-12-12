@@ -1,0 +1,80 @@
+.decor {
+  display: none;
+}
+
+:global([data-theme="studio-dusk"]) .decor {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Dark at the top where most text sits; the glow stays near the horizon. */
+.sky {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(120% 55% at 72% 100%, rgb(255 140 120 / 0.16), transparent 60%),
+    radial-gradient(80% 40% at 20% 100%, rgb(255 110 180 / 0.1), transparent 65%),
+    linear-gradient(to bottom, #130d22 0%, #160f28 55%, #22133a 100%);
+}
+
+.halftone {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgb(255 200 230 / 0.07) 1px, transparent 1.4px);
+  background-size: 7px 7px;
+  mask-image: linear-gradient(to bottom, transparent 40%, black 95%);
+}
+
+.horizon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 38vh;
+  opacity: 0.85;
+}
+
+.petals {
+  position: absolute;
+  inset: 0;
+}
+.petal {
+  position: absolute;
+  top: -24px;
+  width: 14px;
+  height: 14px;
+  opacity: 0.35;
+  animation-name: drift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes drift {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(var(--petal-scale));
+  }
+  25% {
+    transform: translate3d(-40px, 26vh, 0) rotate(120deg) scale(var(--petal-scale));
+  }
+  50% {
+    transform: translate3d(20px, 52vh, 0) rotate(220deg) scale(var(--petal-scale));
+  }
+  75% {
+    transform: translate3d(-30px, 78vh, 0) rotate(300deg) scale(var(--petal-scale));
+  }
+  100% {
+    transform: translate3d(10px, 106vh, 0) rotate(400deg) scale(var(--petal-scale));
+    opacity: 0.2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .petals {
+    display: none;
+  }
+}

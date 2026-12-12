@@ -1,0 +1,243 @@
+/*
+ * Studio Dusk: an original anime-sunset theme. Deep dusk violets, a rose-and-amber
+ * horizon, a rounded display face, and motion that celebrates results: a burst when a
+ * test passes, a shimmer over the live log, speed lines when a contest accept lands.
+ *
+ * Only tokens and decoration change; layouts and components stay the same. Every text
+ * colour here keeps 4.5:1 on the surfaces it sits on (src/styles/contrast.test.ts).
+ * Every effect is off under prefers-reduced-motion (globals.css stops animations, and
+ * the petals are hidden below).
+ */
+[data-theme="studio-dusk"] {
+  /* Surfaces: violet night, lifting toward the horizon. */
+  --bg: #130d22;
+  --panel: #1c1431;
+  --panel-2: #261b40;
+  --surface-raised: #181029;
+  --hover: #221839;
+  --track: #251a3e;
+  --track-2: #33264f;
+  --input-bg: #100a1d;
+
+  /* Lines */
+  --line: #2c2148;
+  --line-faint: #1f1735;
+  --line-strong: #3d2e62;
+  --input-line: #372a5a;
+  --sep: #54437c;
+
+  /* Text: lavender whites. */
+  --fg-bright: #fff4fb;
+  --fg: #e6d9f2;
+  --fg-prose: #d5c6e6;
+  --fg-dim: #ab9ac8;
+  --fg-mute: #ad9dca;
+  --fg-faint: #5d4c82;
+  --selection: #4a2f6b;
+
+  /* Verdicts: same meanings, dusk-lit. */
+  --verdict-pass: #62e8ad;
+  --verdict-fail: #ff6f91;
+  --verdict-limit: #ffcb66;
+  --verdict-error: #ff9d63;
+  --verdict-budget: #f094ff;
+  --verdict-system: #b0a4c8;
+  --accent: #ffa26b; /* amber sun */
+  --accent-2: #ff7ab8; /* sakura rose */
+
+  --primary-bg: linear-gradient(100deg, #ffb26b, #ff7ab8);
+  --primary-line: #ff9a8f;
+  --primary-hover: linear-gradient(100deg, #ffc48a, #ff94c6);
+  --primary-fg: #1d0f24;
+
+  --font-display: var(--font-rounded), var(--font-mono);
+  --glow: 0 0 18px rgb(255 122 184 / 0.35);
+
+  color-scheme: dark;
+}
+
+/* The page shows the sky through; panels stay solid so text contrast holds. */
+[data-theme="studio-dusk"] body {
+  background: var(--bg);
+}
+[data-theme="studio-dusk"] header,
+[data-theme="studio-dusk"] main {
+  position: relative;
+  z-index: 1;
+}
+[data-theme="studio-dusk"] main {
+  background: transparent;
+}
+
+/* Headings in the rounded face; page titles glow like the low sun. */
+[data-theme="studio-dusk"] h1,
+[data-theme="studio-dusk"] h2 {
+  font-family: var(--font-display);
+  letter-spacing: 0.01em;
+}
+[data-theme="studio-dusk"] h1 {
+  font-weight: 800;
+  text-shadow: 0 0 24px rgb(255 162 107 / 0.35);
+}
+
+[data-theme="studio-dusk"] ::selection {
+  background: var(--selection);
+  color: var(--fg-bright);
+}
+
+[data-theme="studio-dusk"] a:focus-visible,
+[data-theme="studio-dusk"] button:focus-visible {
+  outline: 1px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+/* A test that passes lands with a burst: a ring and a scatter of sparks. */
+[data-theme="studio-dusk"] [data-verdict][data-landed] {
+  position: relative;
+  display: inline-block;
+}
+[data-theme="studio-dusk"] [data-verdict="PASS"][data-landed]::before,
+[data-theme="studio-dusk"] [data-verdict="PASS"][data-landed]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  pointer-events: none;
+  translate: -50% -50%;
+}
+[data-theme="studio-dusk"] [data-verdict="PASS"][data-landed]::before {
+  border: 1px solid var(--verdict-pass);
+  animation: dusk-ring 700ms var(--ease-out) forwards;
+}
+[data-theme="studio-dusk"] [data-verdict="PASS"][data-landed]::after {
+  box-shadow:
+    -18px -10px 0 -1px #ffd27a,
+    20px -12px 0 -1px #ff9fd0,
+    -14px 12px 0 -1px #8ff5c9,
+    16px 10px 0 -1px #ffd27a,
+    0 -18px 0 -1px #ff9fd0,
+    2px 18px 0 -1px #8ff5c9;
+  animation: dusk-sparks 750ms var(--ease-out) forwards;
+}
+[data-theme="studio-dusk"] [data-verdict="FAIL"][data-landed] {
+  animation: dusk-shake 320ms var(--ease-out);
+}
+
+@keyframes dusk-ring {
+  from {
+    opacity: 1;
+    scale: 1;
+  }
+  to {
+    opacity: 0;
+    scale: 9;
+  }
+}
+@keyframes dusk-sparks {
+  from {
+    opacity: 1;
+    scale: 0.4;
+  }
+  to {
+    opacity: 0;
+    scale: 1.6;
+  }
+}
+@keyframes dusk-shake {
+  0%,
+  100% {
+    translate: 0;
+  }
+  25% {
+    translate: -2px;
+  }
+  75% {
+    translate: 2px;
+  }
+}
+
+/* The live judging log: a slow shimmer sweeps across while tests run. */
+[data-theme="studio-dusk"] [data-live="true"] {
+  position: relative;
+}
+[data-theme="studio-dusk"] [data-live="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, rgb(255 162 107 / 0.06) 48%, rgb(255 122 184 / 0.08) 52%, transparent 65%);
+  background-size: 250% 100%;
+  animation: dusk-shimmer 2.6s linear infinite;
+}
+@keyframes dusk-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/* The final score glows in when the run completes. */
+[data-theme="studio-dusk"] [data-final] {
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-shadow: var(--glow);
+  animation: dusk-glow 1.2s var(--ease-out);
+}
+[data-theme="studio-dusk"] [data-final="pass"] {
+  text-shadow: 0 0 22px rgb(98 232 173 / 0.45);
+}
+@keyframes dusk-glow {
+  from {
+    text-shadow: 0 0 0 transparent;
+    letter-spacing: 0.2em;
+  }
+}
+
+/* A contest accept lands with speed lines streaking through the cell. */
+[data-theme="studio-dusk"] [data-flash="true"] {
+  position: relative;
+  overflow: hidden;
+}
+[data-theme="studio-dusk"] [data-flash="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    175deg,
+    transparent 0 5px,
+    rgb(255 244 251 / 0.22) 5px 6px,
+    transparent 6px 11px
+  );
+  animation: dusk-speed 900ms var(--ease-out) forwards;
+}
+@keyframes dusk-speed {
+  from {
+    opacity: 1;
+    translate: -100% 0;
+  }
+  to {
+    opacity: 0;
+    translate: 100% 0;
+  }
+}
+
+/* The brand mark glows like a low sun. */
+[data-theme="studio-dusk"] [data-brand-mark] {
+  background: linear-gradient(160deg, #ffc27a, #ff7ab8);
+  box-shadow: var(--glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="studio-dusk"] [data-live="true"]::after,
+  [data-theme="studio-dusk"] [data-flash="true"]::after,
+  [data-theme="studio-dusk"] [data-verdict][data-landed]::before,
+  [data-theme="studio-dusk"] [data-verdict][data-landed]::after {
+    display: none;
+  }
+}

@@ -4,19 +4,22 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import type { Theme } from "@/lib/theme";
+
 import { Handle } from "../Handle/Handle";
+import { ThemeToggle } from "../ThemeToggle/ThemeToggle";
 import styles from "./TopBar.module.css";
 
 /** `match` is a RegExp source string: props from server components must be serializable. */
 export type Tab = { key: string; label: string; href: string; match: string };
 
-type Props = { tabs: Tab[]; handle: string; plan: string | null };
+type Props = { tabs: Tab[]; handle: string; plan: string | null; theme: Theme };
 
 /**
  * Brand, numbered screen tabs, and the signed-in handle. Keys 1–9 switch tabs, except
  * while typing in an input, textarea or select (docs/frontend §2).
  */
-export function TopBar({ tabs, handle, plan }: Props) {
+export function TopBar({ tabs, handle, plan, theme }: Props) {
   const path = usePathname();
   const router = useRouter();
   const tabsRef = useRef<HTMLElement>(null);
@@ -43,7 +46,7 @@ export function TopBar({ tabs, handle, plan }: Props) {
   return (
     <header className={styles.bar}>
       <Link href="/problems" className={styles.brand} aria-label="orqen problems">
-        <span className={styles.block} aria-hidden="true" />
+        <span className={styles.block} data-brand-mark aria-hidden="true" />
         <span>orqen</span>
         <span className={styles.tagline}>judge for agents</span>
       </Link>
@@ -64,6 +67,7 @@ export function TopBar({ tabs, handle, plan }: Props) {
       </nav>
       <span className={styles.fill} />
       <div className={styles.right}>
+        <ThemeToggle initial={theme} />
         {plan && <span className={styles.plan}>{plan.replace("_", " ")}</span>}
         <Handle handle={handle} />
         <form action="/auth/logout" method="post">
