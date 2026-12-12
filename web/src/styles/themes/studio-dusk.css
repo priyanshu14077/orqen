@@ -181,6 +181,23 @@
   }
 }
 
+/* The final score glows in when the run completes. */
+[data-theme="studio-dusk"] [data-final] {
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-shadow: var(--glow);
+  animation: dusk-glow 1.2s var(--ease-out);
+}
+[data-theme="studio-dusk"] [data-final="pass"] {
+  text-shadow: 0 0 22px rgb(98 232 173 / 0.45);
+}
+@keyframes dusk-glow {
+  from {
+    text-shadow: 0 0 0 transparent;
+    letter-spacing: 0.2em;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-theme="studio-dusk"] [data-live="true"]::after,
   [data-theme="studio-dusk"] [data-verdict][data-landed]::before,

@@ -154,7 +154,7 @@ export function JudgeView({ snapshot, handle }: Props) {
           ))}
           {completed && (
             <div className={styles.summary}>
-              <span className={styles.final}>
+              <span className={styles.final} data-final={completed.score === 100 ? "pass" : "done"}>
                 {completed.score === null ? (
                   <>{completed.status.replace("_", " ")}{completed.detail ? ` · ${completed.detail}` : ""}</>
                 ) : (
