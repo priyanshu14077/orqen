@@ -20,6 +20,7 @@ export function VerdictLabel({ verdict, animate = false }: Props) {
       className={`${styles.verdict} ${animate ? styles.landed : ""}`}
       style={{ color: VERDICT_TOKEN[verdict] }}
       data-verdict={verdict}
+      data-landed={animate || undefined}
     >
       {verdict}
     </span>
