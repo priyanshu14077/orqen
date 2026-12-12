@@ -1,5 +1,6 @@
 import { TopBar } from "@/components";
 import type { Tab } from "@/components/TopBar/TopBar";
+import { ThemeDecor } from "@/components/ThemeDecor/ThemeDecor";
 import { getTheme } from "@/lib/server/theme";
 import { getMe } from "@/lib/server/viewer";
 
@@ -21,6 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
   return (
     <div className={styles.shell}>
+      <ThemeDecor />
       <a href="#main" className="sr-only">
         skip to content
       </a>

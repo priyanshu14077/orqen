@@ -56,3 +56,16 @@
   color-scheme: dark;
 }
 
+/* The page shows the sky through; panels stay solid so text contrast holds. */
+[data-theme="studio-dusk"] body {
+  background: var(--bg);
+}
+[data-theme="studio-dusk"] header,
+[data-theme="studio-dusk"] main {
+  position: relative;
+  z-index: 1;
+}
+[data-theme="studio-dusk"] main {
+  background: transparent;
+}
+
