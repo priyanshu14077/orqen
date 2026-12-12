@@ -69,3 +69,25 @@
   background: transparent;
 }
 
+/* Headings in the rounded face; page titles glow like the low sun. */
+[data-theme="studio-dusk"] h1,
+[data-theme="studio-dusk"] h2 {
+  font-family: var(--font-display);
+  letter-spacing: 0.01em;
+}
+[data-theme="studio-dusk"] h1 {
+  font-weight: 800;
+  text-shadow: 0 0 24px rgb(255 162 107 / 0.35);
+}
+
+[data-theme="studio-dusk"] ::selection {
+  background: var(--selection);
+  color: var(--fg-bright);
+}
+
+[data-theme="studio-dusk"] a:focus-visible,
+[data-theme="studio-dusk"] button:focus-visible {
+  outline: 1px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
