@@ -790,6 +790,15 @@ A redelivery after a crash runs the count again and completes the submission. Th
 
 `web/` is a Next.js 16 app (App Router, TypeScript, CSS modules). It follows the reference design: a dark terminal UI in JetBrains Mono, square 1px-ruled layouts, colour used only for meaning, and every verdict printed with its label.
 
+### Themes
+
+Two themes, switched from the top bar and remembered in the `orqen-theme` cookie. The server renders `<html data-theme>` from it, so a page never flashes the wrong theme.
+
+- **terminal** (default): the reference design above.
+- **studio dusk**: an original anime-sunset theme. Violet night surfaces, amber and sakura accents, a rounded display face (M PLUS Rounded 1c, fetched only when the theme is on), and a backdrop of dusk sky, striped low sun, hills, halftone and drifting petals. Results get motion: a burst when a test passes, a shimmer over the live log, a glow on the final score, and speed lines when a contest accept lands. All of it stops under `prefers-reduced-motion`.
+
+A theme is a block of token overrides in `web/src/styles/themes/` plus decoration hooked onto data attributes (`data-verdict`, `data-landed`, `data-live`, `data-final`, `data-flash`), so components don't change per theme. `src/styles/contrast.test.ts` checks every text token against every surface in every theme for 4.5:1.
+
 ### Screens
 
 | Route | Screen | Data |
