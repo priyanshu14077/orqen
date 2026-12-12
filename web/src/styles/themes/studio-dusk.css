@@ -227,6 +227,12 @@
   }
 }
 
+/* The brand mark glows like a low sun. */
+[data-theme="studio-dusk"] [data-brand-mark] {
+  background: linear-gradient(160deg, #ffc27a, #ff7ab8);
+  box-shadow: var(--glow);
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-theme="studio-dusk"] [data-live="true"]::after,
   [data-theme="studio-dusk"] [data-flash="true"]::after,
