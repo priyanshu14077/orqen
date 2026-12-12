@@ -1,0 +1,58 @@
+/*
+ * Studio Dusk: an original anime-sunset theme. Deep dusk violets, a rose-and-amber
+ * horizon, a rounded display face, and motion that celebrates results: a burst when a
+ * test passes, a shimmer over the live log, speed lines when a contest accept lands.
+ *
+ * Only tokens and decoration change; layouts and components stay the same. Every text
+ * colour here keeps 4.5:1 on the surfaces it sits on (src/styles/contrast.test.ts).
+ * Every effect is off under prefers-reduced-motion (globals.css stops animations, and
+ * the petals are hidden below).
+ */
+[data-theme="studio-dusk"] {
+  /* Surfaces: violet night, lifting toward the horizon. */
+  --bg: #130d22;
+  --panel: #1c1431;
+  --panel-2: #261b40;
+  --surface-raised: #181029;
+  --hover: #221839;
+  --track: #251a3e;
+  --track-2: #33264f;
+  --input-bg: #100a1d;
+
+  /* Lines */
+  --line: #2c2148;
+  --line-faint: #1f1735;
+  --line-strong: #3d2e62;
+  --input-line: #372a5a;
+  --sep: #54437c;
+
+  /* Text: lavender whites. */
+  --fg-bright: #fff4fb;
+  --fg: #e6d9f2;
+  --fg-prose: #d5c6e6;
+  --fg-dim: #ab9ac8;
+  --fg-mute: #ad9dca;
+  --fg-faint: #5d4c82;
+  --selection: #4a2f6b;
+
+  /* Verdicts: same meanings, dusk-lit. */
+  --verdict-pass: #62e8ad;
+  --verdict-fail: #ff6f91;
+  --verdict-limit: #ffcb66;
+  --verdict-error: #ff9d63;
+  --verdict-budget: #f094ff;
+  --verdict-system: #b0a4c8;
+  --accent: #ffa26b; /* amber sun */
+  --accent-2: #ff7ab8; /* sakura rose */
+
+  --primary-bg: linear-gradient(100deg, #ffb26b, #ff7ab8);
+  --primary-line: #ff9a8f;
+  --primary-hover: linear-gradient(100deg, #ffc48a, #ff94c6);
+  --primary-fg: #1d0f24;
+
+  --font-display: var(--font-rounded), var(--font-mono);
+  --glow: 0 0 18px rgb(255 122 184 / 0.35);
+
+  color-scheme: dark;
+}
+
