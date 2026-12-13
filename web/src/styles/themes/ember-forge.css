@@ -1,0 +1,77 @@
+/*
+ * Ember Forge: charcoal and soot, lit by molten orange and red-hot accents, with
+ * sparks rising from a forge glow below. Passes throw a spark shower, fails take a
+ * hammer blow, the live log ripples with heat haze, and contest accepts leave ember
+ * streaks.
+ *
+ * Only tokens and decoration change. Every text colour keeps 4.5:1 on every surface
+ * (src/styles/contrast.test.ts). Every effect is off under prefers-reduced-motion.
+ */
+[data-theme="ember-forge"] {
+  /* Surfaces: charcoal, warmed from below. */
+  --bg: #110c0a;
+  --panel: #191210;
+  --panel-2: #231915;
+  --surface-raised: #150f0c;
+  --hover: #1e1512;
+  --track: #241a16;
+  --track-2: #33251f;
+  --input-bg: #0c0806;
+
+  /* Lines */
+  --line: #291e19;
+  --line-faint: #1b1310;
+  --line-strong: #3c2b23;
+  --input-line: #372720;
+  --sep: #56402f;
+
+  /* Text: ash white and warm greys. */
+  --fg-bright: #fff3e8;
+  --fg: #ecd9c8;
+  --fg-prose: #dcc6b2;
+  --fg-dim: #b0937c;
+  --fg-mute: #b2957e;
+  --fg-faint: #59432f;
+  --selection: #5a2a16;
+
+  /* Verdicts: tempered in the forge. */
+  --verdict-pass: #86dc78;
+  --verdict-fail: #ff5f52;
+  --verdict-limit: #ffc94d;
+  --verdict-error: #ff9447;
+  --verdict-budget: #ea96da;
+  --verdict-system: #b4a597;
+  --accent: #ff8a3d; /* molten orange */
+  --accent-2: #ff4f2e; /* red heat */
+
+  --primary-bg: linear-gradient(100deg, #ffa24a, #ff6a3a);
+  --primary-line: #ff8a45;
+  --primary-hover: linear-gradient(100deg, #ffb46a, #ff7f55);
+  --primary-fg: #1a0a04;
+
+  --font-display: var(--font-bebas), var(--font-mono);
+  --glow: 0 0 18px rgb(255 122 50 / 0.5);
+
+  color-scheme: dark;
+}
+
+[data-theme="ember-forge"] h1,
+[data-theme="ember-forge"] h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+[data-theme="ember-forge"] h1 {
+  font-size: calc(var(--text-xl) * 1.5);
+  line-height: 1.05;
+  text-shadow: 0 0 22px rgb(255 122 50 / 0.3);
+}
+[data-theme="ember-forge"] h2 {
+  font-size: 1.25em;
+}
+
+[data-theme="ember-forge"] a:focus-visible,
+[data-theme="ember-forge"] button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}

@@ -14,6 +14,7 @@ describe("parseTheme", () => {
     ["moss-shrine", "moss-shrine"],
     ["arctic", "arctic"],
     ["ARCTIC", "terminal"],
+    ["ember-forge", "ember-forge"],
     [undefined, "terminal"],
     [null, "terminal"],
     ["", "terminal"],
