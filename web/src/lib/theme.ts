@@ -2,7 +2,7 @@
  * Site themes. The choice lives in a cookie so the server renders `<html data-theme>`
  * on the first byte: no flash of the wrong theme, and no script before paint.
  */
-export const THEMES = ["terminal", "studio-dusk"] as const;
+export const THEMES = ["terminal", "studio-dusk", "paper-lantern"] as const;
 export type Theme = (typeof THEMES)[number];
 
 export const DEFAULT_THEME: Theme = "terminal";
@@ -11,12 +11,14 @@ export const THEME_COOKIE = "orqen-theme";
 export const THEME_LABEL: Record<Theme, string> = {
   terminal: "terminal",
   "studio-dusk": "studio dusk",
+  "paper-lantern": "paper lantern",
 };
 
 /** Browser chrome colour (mobile address bar) for each theme's background. */
 export const THEME_COLOR: Record<Theme, string> = {
   terminal: "#0b0c0d",
   "studio-dusk": "#130d22",
+  "paper-lantern": "#f4ecdd",
 };
 
 export type ThemeInfo = {
@@ -45,6 +47,13 @@ export const THEME_INFO: Record<Theme, ThemeInfo> = {
     tags: ["anime", "sunset", "purple", "pink"],
     swatch: ["#130d22", "#ffa26b", "#ff7ab8"],
     assets: ["M PLUS Rounded 1c display font", "SVG sky backdrop"],
+  },
+  "paper-lantern": {
+    description: "Warm rice paper, sumi ink and vermilion seals.",
+    scheme: "light",
+    tags: ["paper", "ink", "warm", "serif", "red", "calm"],
+    swatch: ["#f4ecdd", "#1a140e", "#a3301a"],
+    assets: ["Instrument Serif display font", "SVG lantern backdrop"],
   },
 };
 

@@ -6,6 +6,8 @@ describe("parseTheme", () => {
   it.each([
     ["studio-dusk", "studio-dusk"],
     ["terminal", "terminal"],
+    ["paper-lantern", "paper-lantern"],
+    ["paper-lantern ", "terminal"],
     [undefined, "terminal"],
     [null, "terminal"],
     ["", "terminal"],

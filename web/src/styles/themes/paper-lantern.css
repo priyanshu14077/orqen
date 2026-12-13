@@ -1,0 +1,71 @@
+/*
+ * Paper Lantern: a light theme of warm rice paper and sumi ink, with vermilion for
+ * the accent. Results land like a seal pressed into paper; the live log gets a slow
+ * ink-wash sweep; contest accepts get quick brush strokes.
+ *
+ * Only tokens and decoration change. Every text colour keeps 4.5:1 on every surface
+ * (src/styles/contrast.test.ts). Every effect is off under prefers-reduced-motion.
+ */
+[data-theme="paper-lantern"] {
+  /* Surfaces: aged paper, panels a shade lighter like fresh sheets. */
+  --bg: #f4ecdd;
+  --panel: #faf5ea;
+  --panel-2: #ece2cf;
+  --surface-raised: #f8f1e4;
+  --hover: #efe5d2;
+  --track: #e4d8c1;
+  --track-2: #d3c3a6;
+  --input-bg: #fffbf3;
+
+  /* Lines: pencil and faded ink. */
+  --line: #ddcfb6;
+  --line-faint: #e9dfcb;
+  --line-strong: #c7b493;
+  --input-line: #cfbd9d;
+  --sep: #a89274;
+
+  /* Text: sumi ink in three strengths. */
+  --fg-bright: #1a140e;
+  --fg: #2b241c;
+  --fg-prose: #3a3128;
+  --fg-dim: #5c4d3c;
+  --fg-mute: #5e4f3f;
+  --fg-faint: #ad9b80;
+  --selection: #f2c6ae;
+
+  /* Verdicts: inks dark enough for paper. */
+  --verdict-pass: #2c6427;
+  --verdict-fail: #a8241c;
+  --verdict-limit: #7a5200;
+  --verdict-error: #9a3f00;
+  --verdict-budget: #84287f;
+  --verdict-system: #57524a;
+  --accent: #a3301a; /* vermilion */
+  --accent-2: #33468a; /* indigo ink */
+
+  --primary-bg: linear-gradient(100deg, #b0351d, #952a15);
+  --primary-line: #86250f;
+  --primary-hover: linear-gradient(100deg, #a3301a, #842411);
+  --primary-fg: #fffaf0;
+
+  --font-display: var(--font-serif), Georgia, serif;
+  --glow: 0 0 14px rgb(176 53 29 / 0.22);
+
+  color-scheme: light;
+}
+
+[data-theme="paper-lantern"] h1,
+[data-theme="paper-lantern"] h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+[data-theme="paper-lantern"] h1 {
+  font-size: calc(var(--text-xl) * 1.35);
+}
+
+[data-theme="paper-lantern"] a:focus-visible,
+[data-theme="paper-lantern"] button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
