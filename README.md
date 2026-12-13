@@ -794,12 +794,38 @@ A redelivery after a crash runs the count again and completes the submission. Th
 
 ### Themes
 
-Two themes, switched from the top bar and remembered in the `orqen-theme` cookie. The server renders `<html data-theme>` from it, so a page never flashes the wrong theme.
+Eight themes, chosen from the picker in the top bar and remembered in the `orqen-theme` cookie. The server renders `<html data-theme>` from it, so a page never flashes the wrong theme. Unknown cookie values fall back to the default.
 
-- **terminal** (default): the reference design above.
-- **studio dusk**: an original anime-sunset theme. Violet night surfaces, amber and sakura accents, a rounded display face (M PLUS Rounded 1c, fetched only when the theme is on), and a backdrop of dusk sky, striped low sun, hills, halftone and drifting petals. Results get motion: a burst when a test passes, a shimmer over the live log, a glow on the final score, and speed lines when a contest accept lands. All of it stops under `prefers-reduced-motion`.
+| Theme | Scheme | Look | Display font |
+|---|---|---|---|
+| **terminal** (default) | dark | The reference design above: near-black, white, one blue accent | none (JetBrains Mono) |
+| **studio dusk** | dark | Violet dusk sky, amber sun, sakura petals | M PLUS Rounded 1c |
+| **paper lantern** | light | Warm rice paper, sumi ink, vermilion seals, ink-wash hills and swaying lanterns | Instrument Serif |
+| **deep sea** | dark | Trench-dark blues, bioluminescent cyan and teal, jellyfish and rising bubbles | Space Grotesk |
+| **neon grid** | dark | Synthwave magenta and cyan, wireframe ridge, a perspective grid floor | Orbitron |
+| **moss shrine** | dark | Night cedar forest, moss and old gold, a stone lantern and fireflies | Instrument Serif (shared) |
+| **arctic** | light | Icy blue-white, slate text, glacier blue, aurora and faceted ice peaks | Space Grotesk (shared) |
+| **ember forge** | dark | Charcoal, molten orange and red heat, an anvil and rising sparks | Bebas Neue |
 
-A theme is a block of token overrides in `web/src/styles/themes/` plus decoration hooked onto data attributes (`data-verdict`, `data-landed`, `data-live`, `data-final`, `data-flash`), so components don't change per theme. `src/styles/contrast.test.ts` checks every text token against every surface in every theme for 4.5:1.
+Every display font is a single weight, self-hosted by `next/font` at build time and not preloaded, so a browser downloads it only while a theme that uses it is on.
+
+**The picker** (`src/components/ThemePicker/`) shows each theme with a swatch, a light/dark tag, a one-line description and what it loads. Type to filter by name, description or tag (`light`, `dark`, `neon`, `warm`…). It follows the ARIA combobox pattern: arrow keys (and Home/End) move the active option, Enter picks it, Escape closes and returns focus to the trigger, Tab closes and moves on, and a click outside closes. The active option is previewed live; closing without a pick restores the saved theme. Picking writes the cookie and updates `data-theme`, `theme-color` and `color-scheme` without a reload.
+
+**How a theme works.** Components never change per theme. A theme is:
+
+- a block of token overrides in `web/src/styles/themes/<id>.css` under `[data-theme="<id>"]`, with its own `color-scheme`;
+- effects hooked onto data attributes the components already set: `data-verdict` + `data-landed` (a test lands: PASS burst, FAIL shake), `data-live="true"` (the live log), `data-final` (the final score), `data-flash="true"` (a standings accept) and `data-brand-mark` (the logo block). Effects animate only `transform`/`opacity`;
+- optional backdrop art in `src/components/ThemeDecor/decors/`, original inline SVG and CSS. `ThemeDecor` renders only the active theme's decor, follows `<html data-theme>` so previews swap it live, and keeps it fixed behind the page with no pointer events.
+
+Under `prefers-reduced-motion` every effect and backdrop animation stops and drifting particles are hidden.
+
+**Add a theme:**
+
+1. Add the id to `THEMES` in `src/lib/theme.ts`, with its `THEME_LABEL`, `THEME_COLOR` (its `--bg`) and `THEME_INFO` (description, scheme, tags, swatch, assets).
+2. Create `src/styles/themes/<id>.css`. Override every token in the contrast test's `REQUIRED` list (copy an existing theme as a start) and set `color-scheme`. Import it in `src/app/globals.css`.
+3. Optionally add a decor component in `src/components/ThemeDecor/decors/` and map it in `ThemeDecor.tsx`. Keep it low-opacity, behind content and still under reduced motion.
+4. Optionally add one display font in `src/app/layout.tsx` with `next/font`, `preload: false`, a CSS variable, and the variable added to `<html>`'s class list. Reuse an existing font where it fits.
+5. Run `npm test`. `src/styles/contrast.test.ts` picks the theme up from `THEMES` and fails if the file is missing, isn't imported, lacks a required token or a matching `color-scheme`, or if any text token is under 4.5:1 on any surface (including primary-button text on every colour of its fill).
 
 ### Screens
 
