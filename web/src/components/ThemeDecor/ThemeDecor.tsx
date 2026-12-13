@@ -6,6 +6,7 @@ import { parseTheme, type Theme } from "@/lib/theme";
 
 import { Arctic } from "./decors/Arctic";
 import { DeepSea } from "./decors/DeepSea";
+import { EmberForge } from "./decors/EmberForge";
 import { MossShrine } from "./decors/MossShrine";
 import { NeonGrid } from "./decors/NeonGrid";
 import { PaperLantern } from "./decors/PaperLantern";
@@ -20,6 +21,7 @@ const DECOR: Partial<Record<Theme, ComponentType>> = {
   "neon-grid": NeonGrid,
   "moss-shrine": MossShrine,
   arctic: Arctic,
+  "ember-forge": EmberForge,
 };
 
 function subscribe(onChange: () => void) {
