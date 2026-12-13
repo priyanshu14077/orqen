@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_THEME, THEME_INFO, THEMES, type Theme } from "@/lib/theme";
+import { DEFAULT_THEME, THEME_COLOR, THEME_INFO, THEMES, type Theme } from "@/lib/theme";
 
 type Block = { vars: Record<string, string>; scheme?: string };
 
@@ -89,6 +89,10 @@ describe.each(THEMES.map((t) => [t]))("the %s theme", (theme) => {
   }
 
   const { vars } = load(theme);
+
+  it("paints the browser chrome (theme-color) in its own --bg", () => {
+    expect(hex(vars, "--bg").toLowerCase()).toBe(THEME_COLOR[theme]);
+  });
 
   it.each(TEXT.flatMap((fg) => SURFACES.map((bg) => [fg, bg])))("%s on %s is at least 4.5:1", (fg, bg) => {
     expect(contrast(hex(vars, fg), hex(vars, bg))).toBeGreaterThanOrEqual(4.5);
