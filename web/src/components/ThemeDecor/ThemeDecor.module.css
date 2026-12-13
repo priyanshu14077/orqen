@@ -7,9 +7,8 @@
   pointer-events: none;
 }
 
-/* The page stacks above the backdrop. Panels keep their own solid surfaces, so text
-   contrast never depends on the art. */
-.decor ~ :global(header),
+/* The page stacks above the backdrop. The top bar already sits at z-index 2, above
+   the page, so its popovers (the theme picker) stay on top. */
 .decor ~ :global(main) {
   position: relative;
   z-index: 1;
