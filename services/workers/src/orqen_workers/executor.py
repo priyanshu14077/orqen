@@ -23,14 +23,14 @@ from orqen_core.logging import get_logger
 from orqen_core.models import GradingMsg, SubmissionStatus, TestCaseMsg, Verdict
 from orqen_core.runs import RunGrant
 from orqen_core.settings import Settings
-from orqen_harness.adapter import ToolSpec
 from orqen_harness.protocol import Result, ResultStatus, Task
+from orqen_harness.tools import ProblemTool, ToolConfigError, resolve
 from orqen_workers import events, sandbox
 from orqen_workers.consumer import Fields, Poison, queue_wait_ms
 
 log = get_logger(__name__)
 
-TOOLS = TypeAdapter(list[ToolSpec])
+TOOLS = TypeAdapter(list[ProblemTool])
 
 MAX_ATTEMPTS = 3
 TOKEN_GRACE_S = 60
@@ -157,9 +157,11 @@ class Executor:
             return
 
         try:
-            tools = TOOLS.validate_python(row.tools_spec)
+            tools = resolve(TOOLS.validate_python(row.tools_spec))
         except ValidationError as exc:
             raise Poison(f"problem tools_spec is invalid: {exc.error_count()} errors") from exc
+        except ToolConfigError as exc:
+            raise Poison(f"problem tools_spec is invalid: {exc}") from exc
         max_temperature = float(row.max_temperature)
         grant = RunGrant(
             tenant_id=msg.tenant_id,
