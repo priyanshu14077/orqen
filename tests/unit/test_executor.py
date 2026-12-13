@@ -1,5 +1,8 @@
+import asyncio
 import itertools
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -173,3 +176,97 @@ def test_the_runtime_setting_picks_the_sandbox() -> None:
         Settings(database_url=url, executor_runtime="subprocess", proxy_url="http://p:1")
     )
     assert isinstance(sub, sandbox.SubprocessSandbox) and sub.proxy_url == "http://p:1"
+
+
+async def test_a_host_run_with_leftover_children_still_stops_at_its_timeout() -> None:
+    done = await HOST.run(
+        sandbox.RunSpec(
+            b"", timeout_s=0.5, memory_mb=64, command=("sh", "-c", "sleep 30 & sleep 30")
+        )
+    )
+    assert done.killed == "timeout"
+    assert done.duration_ms < 5000
+
+
+async def test_a_cancelled_host_run_leaves_nothing_running(tmp_path: Path) -> None:
+    pidfile = tmp_path / "pid"
+    script = f"sleep 60 & echo $! > {pidfile}; wait"
+    run = asyncio.create_task(
+        HOST.run(sandbox.RunSpec(b"", timeout_s=30, memory_mb=64, command=("sh", "-c", script)))
+    )
+    for _ in range(100):
+        if pidfile.exists() and pidfile.read_text().strip():
+            break
+        await asyncio.sleep(0.05)
+    child = int(pidfile.read_text())
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    for _ in range(40):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail(f"process {child} still running after cancel")
+
+
+class FakeDockerRun:
+    """Stands in for the `docker run` CLI process."""
+
+    def __init__(self, returncode: int, hang: bool = False) -> None:
+        self.returncode: int | None = None if hang else returncode
+        self.code = returncode
+        self.hang = hang
+        self.calls = 0
+
+    async def communicate(self, stdin: bytes | None = None) -> tuple[bytes, bytes]:
+        self.calls += 1
+        if self.hang and self.calls == 1:
+            await asyncio.sleep(3600)
+        self.returncode = self.code
+        return b"", b"docker: Error response from daemon"
+
+
+def fake_docker(
+    monkeypatch: pytest.MonkeyPatch, run: FakeDockerRun, started_at: bytes
+) -> list[tuple[str, ...]]:
+    calls: list[tuple[str, ...]] = []
+
+    async def spawn(*args: object, **kwargs: object) -> FakeDockerRun:
+        return run
+
+    async def docker(*args: str, stdin: bytes | None = None) -> tuple[int, bytes, bytes]:
+        calls.append(args)
+        if args[:3] == ("inspect", "--format", "{{.State.StartedAt}}"):
+            return 0, started_at, b""
+        return 0, b"false", b""
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    monkeypatch.setattr(sandbox, "START_GRACE_S", 0.0)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("started_at", "is_fault"),
+    [(b"0001-01-01T00:00:00Z\n", True), (b"2026-12-13T10:00:00.1Z\n", False)],
+)
+async def test_exit_125_is_a_docker_fault_only_when_the_container_never_started(
+    monkeypatch: pytest.MonkeyPatch, started_at: bytes, is_fault: bool
+) -> None:
+    calls = fake_docker(monkeypatch, FakeDockerRun(125), started_at)
+    done = await sandbox.DockerSandbox(CFG).run(sandbox.RunSpec(b"", 1.0, 64))
+    assert (done.fault is not None) is is_fault
+    assert done.exit_code == 125
+    assert calls[-1][:2] == ("rm", "--force")
+
+
+async def test_a_docker_timeout_kills_and_removes_the_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = fake_docker(monkeypatch, FakeDockerRun(137, hang=True), b"")
+    done = await sandbox.DockerSandbox(CFG).run(sandbox.RunSpec(b"", 0.05, 64))
+    assert done.killed == "timeout"
+    assert [c[0] for c in calls] == ["kill", "rm"]
+    assert calls[0][1] == calls[1][2]  # the same container
