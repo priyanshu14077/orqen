@@ -40,18 +40,21 @@ def sandbox_ready() -> Iterator[None]:
     yield
 
 
+RUNNER = sandbox.DockerSandbox(CFG)
+
+
 def attack(
     code: str, memory_mb: int = 128, timeout_s: float = 10
-) -> tuple[sandbox.ContainerExit, float]:
+) -> tuple[sandbox.RunResult, float]:
     started = time.monotonic()
     done = asyncio.run(
-        sandbox.run(CFG, b"", memory_mb, timeout_s, command=("python", "-I", "-c", code))
+        RUNNER.run(sandbox.RunSpec(b"", timeout_s, memory_mb, command=("python", "-I", "-c", code)))
     )
     return done, time.monotonic() - started
 
 
-def report(done: sandbox.ContainerExit) -> dict[str, object]:
-    assert done.returncode == 0, done.stderr.decode()[-500:]
+def report(done: sandbox.RunResult) -> dict[str, object]:
+    assert done.exit_code == 0, done.stderr.decode()[-500:]
     return json.loads(done.stdout)  # type: ignore[no-any-return]
 
 
@@ -123,12 +126,12 @@ def test_a_memory_blowup_is_killed_as_out_of_memory() -> None:
     done, _ = attack(
         "chunks = []\nwhile True:\n    chunks.append(bytearray(16 * 1024 * 1024))", memory_mb=64
     )
-    assert done.oom_killed, (done.returncode, done.stderr[-300:])
+    assert done.killed == "memory", (done.exit_code, done.stderr[-300:])
 
 
 def test_an_infinite_loop_is_killed_at_the_time_limit() -> None:
     done, elapsed = attack("while True:\n    pass", timeout_s=2)
-    assert done.timed_out
+    assert done.killed == "timeout"
     assert elapsed < 2 + sandbox.START_GRACE_S + 10
 
 
@@ -186,6 +189,6 @@ def test_the_harness_runs_in_the_image_and_answers_in_its_protocol() -> None:
         input={"text": "x"},
         max_steps=1,
     )
-    done = asyncio.run(sandbox.run(CFG, task.model_dump_json().encode(), 128, 20))
-    assert done.returncode == 0, done.stderr.decode()[-500:]
+    done = asyncio.run(RUNNER.run(sandbox.RunSpec(task.model_dump_json().encode(), 20, 128)))
+    assert done.exit_code == 0, done.stderr.decode()[-500:]
     Result.model_validate_json(done.stdout)
