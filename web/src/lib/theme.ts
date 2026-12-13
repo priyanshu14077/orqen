@@ -2,7 +2,7 @@
  * Site themes. The choice lives in a cookie so the server renders `<html data-theme>`
  * on the first byte: no flash of the wrong theme, and no script before paint.
  */
-export const THEMES = ["terminal", "studio-dusk", "paper-lantern", "deep-sea", "neon-grid"] as const;
+export const THEMES = ["terminal", "studio-dusk", "paper-lantern", "deep-sea", "neon-grid", "moss-shrine"] as const;
 export type Theme = (typeof THEMES)[number];
 
 export const DEFAULT_THEME: Theme = "terminal";
@@ -14,6 +14,7 @@ export const THEME_LABEL: Record<Theme, string> = {
   "paper-lantern": "paper lantern",
   "deep-sea": "deep sea",
   "neon-grid": "neon grid",
+  "moss-shrine": "moss shrine",
 };
 
 /** Browser chrome colour (mobile address bar) for each theme's background. */
@@ -23,6 +24,7 @@ export const THEME_COLOR: Record<Theme, string> = {
   "paper-lantern": "#f4ecdd",
   "deep-sea": "#040a13",
   "neon-grid": "#07041a",
+  "moss-shrine": "#0a120d",
 };
 
 export type ThemeInfo = {
@@ -72,6 +74,13 @@ export const THEME_INFO: Record<Theme, ThemeInfo> = {
     tags: ["neon", "synthwave", "retro", "magenta", "cyan", "80s"],
     swatch: ["#07041a", "#ff4fd8", "#34e7ff"],
     assets: ["Orbitron display font", "CSS grid and SVG ridge backdrop"],
+  },
+  "moss-shrine": {
+    description: "Night cedar forest, moss and old gold, drifting fireflies.",
+    scheme: "dark",
+    tags: ["forest", "green", "gold", "nature", "serif", "calm"],
+    swatch: ["#0a120d", "#a7d06b", "#e4c15e"],
+    assets: ["Instrument Serif display font (shared)", "SVG forest backdrop"],
   },
 };
 

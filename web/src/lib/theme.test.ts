@@ -11,6 +11,7 @@ describe("parseTheme", () => {
     ["deep-sea", "deep-sea"],
     ["deep_sea", "terminal"],
     ["neon-grid", "neon-grid"],
+    ["moss-shrine", "moss-shrine"],
     [undefined, "terminal"],
     [null, "terminal"],
     ["", "terminal"],
