@@ -807,14 +807,14 @@ Eight themes, chosen from the picker in the top bar and remembered in the `orqen
 | **arctic** | light | Icy blue-white, slate text, glacier blue, aurora and faceted ice peaks | Space Grotesk (shared) |
 | **ember forge** | dark | Charcoal, molten orange and red heat, an anvil and rising sparks | Bebas Neue |
 
-Every display font is a single weight, self-hosted by `next/font` at build time and not preloaded, so a browser downloads it only while a theme that uses it is on.
+Every display font is self-hosted by `next/font` at build time and not preloaded, so a browser downloads it only while a theme that uses it is on. Each is one weight, except M PLUS Rounded 1c (two).
 
 **The picker** (`src/components/ThemePicker/`) shows each theme with a swatch, a light/dark tag, a one-line description and what it loads. Type to filter by name, description or tag (`light`, `dark`, `neon`, `warm`…). It follows the ARIA combobox pattern: arrow keys (and Home/End) move the active option, Enter picks it, Escape closes and returns focus to the trigger, Tab closes and moves on, and a click outside closes. The active option is previewed live; closing without a pick restores the saved theme. Picking writes the cookie and updates `data-theme`, `theme-color` and `color-scheme` without a reload.
 
 **How a theme works.** Components never change per theme. A theme is:
 
 - a block of token overrides in `web/src/styles/themes/<id>.css` under `[data-theme="<id>"]`, with its own `color-scheme`;
-- effects hooked onto data attributes the components already set: `data-verdict` + `data-landed` (a test lands: PASS burst, FAIL shake), `data-live="true"` (the live log), `data-final` (the final score), `data-flash="true"` (a standings accept) and `data-brand-mark` (the logo block). Effects animate only `transform`/`opacity`;
+- effects hooked onto data attributes the components already set: `data-verdict` + `data-landed` (a test lands: PASS burst, FAIL shake), `data-live="true"` (the live log), `data-final` (the final score), `data-flash="true"` (a standings accept) and `data-brand-mark` (the logo block). Looping effects animate only `transform`/`opacity`; two one-shot effects also animate `text-shadow` (Neon Grid's FAIL glitch, Studio Dusk's final-score glow, which also eases `letter-spacing`);
 - optional backdrop art in `src/components/ThemeDecor/decors/`, original inline SVG and CSS. `ThemeDecor` renders only the active theme's decor, follows `<html data-theme>` so previews swap it live, and keeps it fixed behind the page with no pointer events.
 
 Under `prefers-reduced-motion` every effect and backdrop animation stops and drifting particles are hidden.
@@ -823,9 +823,9 @@ Under `prefers-reduced-motion` every effect and backdrop animation stops and dri
 
 1. Add the id to `THEMES` in `src/lib/theme.ts`, with its `THEME_LABEL`, `THEME_COLOR` (its `--bg`) and `THEME_INFO` (description, scheme, tags, swatch, assets).
 2. Create `src/styles/themes/<id>.css`. Override every token in the contrast test's `REQUIRED` list (copy an existing theme as a start) and set `color-scheme`. Import it in `src/app/globals.css`.
-3. Optionally add a decor component in `src/components/ThemeDecor/decors/` and map it in `ThemeDecor.tsx`. Keep it low-opacity, behind content and still under reduced motion.
+3. Optionally add a decor component in `src/components/ThemeDecor/decors/` and map it in `ThemeDecor.tsx`. Keep it low-opacity, behind content and still under reduced motion. Page content has no background of its own, so the art sits directly behind tables and the log: check dim text over the brightest part of the art, not only over `--bg`.
 4. Optionally add one display font in `src/app/layout.tsx` with `next/font`, `preload: false`, a CSS variable, and the variable added to `<html>`'s class list. Reuse an existing font where it fits.
-5. Run `npm test`. `src/styles/contrast.test.ts` picks the theme up from `THEMES` and fails if the file is missing, isn't imported, lacks a required token or a matching `color-scheme`, or if any text token is under 4.5:1 on any surface (including primary-button text on every colour of its fill).
+5. Run `npm test`. `src/styles/contrast.test.ts` picks the theme up from `THEMES` and fails if the file is missing, isn't imported, lacks a required token or a matching `color-scheme`, if `THEME_COLOR` isn't its `--bg`, or if any text token is under 4.5:1 on any surface (including primary-button text on every colour of its fill).
 
 ### Screens
 
