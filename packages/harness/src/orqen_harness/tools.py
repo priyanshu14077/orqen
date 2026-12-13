@@ -27,11 +27,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from orqen_harness.adapter import ToolSpec
 
 MAX_CONFIG_BYTES = 64 * 1024
+# Longest text a tool accepts as input, and so the longest lookup key worth storing.
+MAX_INPUT_CHARS = 200
 
 
 class ToolError(Exception):
@@ -45,15 +47,15 @@ class ToolConfigError(Exception):
 class ProblemTool(BaseModel):
     """One entry of a problem's `tools_spec`."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, min_length=1, max_length=1000)
     config: dict[str, Any] = {}
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
 @dataclass(frozen=True)
@@ -77,7 +79,7 @@ class ToolDef:
 class CalculatorInput(_Strict):
     expression: str = Field(
         min_length=1,
-        max_length=200,
+        max_length=MAX_INPUT_CHARS,
         description="Arithmetic using numbers, + - * / // % ** and parentheses.",
     )
 
@@ -86,10 +88,10 @@ class NoConfig(_Strict):
     pass
 
 
-MAX_NODES = 100
+# The input's length bounds the work: 200 characters can't nest deeply enough to
+# reach Python's recursion limit, and each step's result is size-checked.
 MAX_EXPONENT = 64
 MAX_INT_BITS = 1024
-MAX_FLOAT = 1e300
 
 _BINARY: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
     ast.Add: operator.add,
@@ -112,7 +114,7 @@ def _checked(value: Any) -> int | float:
             raise ToolError("the result is too large")
         return value
     if isinstance(value, float):
-        if math.isnan(value) or abs(value) > MAX_FLOAT:
+        if not math.isfinite(value):
             raise ToolError("the result is too large or not a number")
         return value
     # e.g. (-8) ** 0.5 is complex
@@ -145,12 +147,12 @@ def _evaluate(node: ast.AST) -> int | float:
 
 def calculate(expression: str) -> int | float:
     """Evaluate arithmetic by walking its syntax tree. Never `eval`."""
+    if len(expression) > MAX_INPUT_CHARS:
+        raise ToolError(f"the expression is over {MAX_INPUT_CHARS} characters")
     try:
         tree = ast.parse(expression, mode="eval")
     except SyntaxError as exc:
         raise ToolError(f"not a valid expression: {exc.msg}") from exc
-    if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
-        raise ToolError(f"the expression is too long (over {MAX_NODES} parts)")
     return _evaluate(tree.body)
 
 
@@ -171,22 +173,35 @@ CALCULATOR = ToolDef(
 
 
 class LookupInput(_Strict):
-    key: str = Field(min_length=1, max_length=200, description="The key to look up.")
+    key: str = Field(min_length=1, max_length=MAX_INPUT_CHARS, description="The key to look up.")
+
+
+def _normal(key: str) -> str:
+    return key.strip().casefold()
 
 
 class LookupConfig(_Strict):
     table: dict[str, Any] = Field(min_length=1)
+    # Normalised key -> the key as the setter wrote it. Keys differing only in case or
+    # surrounding spaces are refused, so every lookup has exactly one answer whatever
+    # order jsonb stores the keys in.
+    _index: dict[str, str] = PrivateAttr(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _one_entry_per_key(self) -> "LookupConfig":
+        for key in self.table:
+            if not key.strip() or len(key) > MAX_INPUT_CHARS:
+                raise ValueError(f"keys must be 1 to {MAX_INPUT_CHARS} characters")
+            if (seen := self._index.setdefault(_normal(key), key)) != key:
+                raise ValueError(f"keys {seen!r} and {key!r} differ only in case or spaces")
+        return self
 
 
 def _lookup(args: LookupInput, config: LookupConfig) -> dict[str, Any]:
-    if args.key in config.table:
-        return {"key": args.key, "value": config.table[args.key]}
-    # A second, forgiving pass: case and surrounding spaces don't matter.
-    wanted = args.key.strip().casefold()
-    for key, value in config.table.items():
-        if key.strip().casefold() == wanted:
-            return {"key": key, "value": value}
-    raise ToolError(f"no entry for {args.key!r}")
+    key = config._index.get(_normal(args.key))
+    if key is None:
+        raise ToolError(f"no entry for {args.key!r}")
+    return {"key": key, "value": config.table[key]}
 
 
 LOOKUP = ToolDef(
@@ -215,7 +230,8 @@ def resolve(entries: list[ProblemTool]) -> list[ToolSpec]:
         if entry.name in seen:
             raise ToolConfigError(f"tool {entry.name!r} is listed twice")
         seen.add(entry.name)
-        if len(json.dumps(entry.config)) > MAX_CONFIG_BYTES:
+        size = len(json.dumps(entry.config, ensure_ascii=False, separators=(",", ":")).encode())
+        if size > MAX_CONFIG_BYTES:
             raise ToolConfigError(f"tool {entry.name!r}: config is over {MAX_CONFIG_BYTES} bytes")
         try:
             tool.config.model_validate(entry.config)
@@ -241,7 +257,12 @@ def invoke(spec: ToolSpec, raw_input: dict[str, Any]) -> Any:
         args = tool.input.model_validate(raw_input)
     except ValidationError as exc:
         raise ToolError(f"invalid input: {_first(exc)}") from exc
-    return tool.handler(args, tool.config.model_validate(spec.config))
+    try:
+        config = tool.config.model_validate(spec.config)
+    except ValidationError:
+        # Never echo the config: it is the problem's data, and this text reaches the model.
+        raise ToolError(f"{spec.name} is misconfigured for this problem") from None
+    return tool.handler(args, config)
 
 
 def _first(exc: ValidationError) -> str:

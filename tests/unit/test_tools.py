@@ -16,6 +16,8 @@ from orqen_harness.tools import (
     invoke,
     resolve,
 )
+from orqen_workers.consumer import Poison
+from orqen_workers.executor import problem_tools
 
 TABLE = {"SKU-1": {"price": 12.5}, "SKU-2": {"price": 3}}
 
@@ -40,6 +42,10 @@ def spec(name: str, config: dict[str, Any] | None = None) -> ToolSpec:
         ("2 ** -1", 0.5),
         ("+3 - -3", 6),
         ("10 / 4", 2.5),
+        ("1e305", 1e305),
+        ("1_000 + 0x10 + 0b1", 1017),
+        ("+".join(["1"] * 99), 99),
+        ("(" * 90 + "7" + ")" * 90, 7),
     ],
 )
 def test_the_calculator_does_arithmetic(expression: str, want: float) -> None:
@@ -61,10 +67,12 @@ def test_the_calculator_does_arithmetic(expression: str, want: float) -> None:
         ("2 ** 65", "exponents are limited"),
         ("1 / 0", "division by zero"),
         ("10 % 0", "division by zero"),
-        ("1e308 * 10", "too large"),
+        ("1e300 * 1e10", "too large"),
+        ("1j", "Constant is not allowed"),
+        ("1e999", "too large"),
         ("(-8) ** 0.5", "not a real number"),
         ("1 +", "not a valid expression"),
-        ("+".join(["1"] * 60), "too long"),
+        ("1" * 201, "over 200 characters"),
     ],
 )
 def test_the_calculator_refuses_everything_but_arithmetic(expression: str, error: str) -> None:
@@ -102,6 +110,16 @@ def test_lookup_returns_the_value_for_a_key() -> None:
 def test_lookup_forgives_case_and_spaces() -> None:
     got = invoke(spec("lookup", {"table": TABLE}), {"key": "  sku-2 "})
     assert got == {"key": "SKU-2", "value": {"price": 3}}
+
+
+def test_a_misconfigured_tool_never_echoes_its_config() -> None:
+    broken = ToolSpec(
+        name="lookup", description="", input_schema={}, config={"table": "SECRET-ANSWER-42"}
+    )
+    with pytest.raises(ToolError) as caught:
+        invoke(broken, {"key": "k"})
+    assert "SECRET" not in str(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
 
 
 def test_a_lookup_miss_is_a_clear_error() -> None:
@@ -163,6 +181,12 @@ def test_a_problem_can_reword_a_tools_description() -> None:
         ([ProblemTool(name="lookup", config={"table": {}})], "at least 1"),
         ([ProblemTool(name="calculator", config={"x": 1})], "Extra inputs"),
         (
+            [ProblemTool(name="lookup", config={"table": {"a": 1, " A": 2}})],
+            "differ only in case or spaces",
+        ),
+        ([ProblemTool(name="lookup", config={"table": {"x" * 201: 1}})], "1 to 200 characters"),
+        ([ProblemTool(name="lookup", config={"table": {"  ": 1}})], "1 to 200 characters"),
+        (
             [ProblemTool(name="lookup", config={"table": {"k": "v" * MAX_CONFIG_BYTES}})],
             "over 65536 bytes",
         ),
@@ -171,3 +195,30 @@ def test_a_problem_can_reword_a_tools_description() -> None:
 def test_a_wrong_tools_spec_is_the_setters_error(entries: list[ProblemTool], error: str) -> None:
     with pytest.raises(ToolConfigError, match=error):
         resolve(entries)
+
+
+def test_the_config_cap_counts_bytes_as_stored_not_escaped() -> None:
+    # 20,000 CJK characters are 60 KB of UTF-8, but 120 KB once \\u-escaped.
+    resolve([ProblemTool(name="lookup", config={"table": {"k": "語" * 20_000}})])
+
+
+def test_a_blank_description_is_refused() -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        ProblemTool(name="calculator", description="   ")
+
+
+def test_a_problem_without_tools_gets_none() -> None:
+    assert problem_tools([]) == []
+
+
+@pytest.mark.parametrize(
+    "tools_spec",
+    [
+        [{"name": "calculator", "description": "d", "input_schema": {}}],  # the old format
+        [{"name": "shell"}],
+        "not a list",
+    ],
+)
+def test_a_bad_tools_spec_poisons_the_job(tools_spec: object) -> None:
+    with pytest.raises(Poison, match="tools_spec is invalid"):
+        problem_tools(tools_spec)
