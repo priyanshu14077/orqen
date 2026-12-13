@@ -23,6 +23,7 @@ from orqen_core.logging import get_logger
 from orqen_core.models import GradingMsg, SubmissionStatus, TestCaseMsg, Verdict
 from orqen_core.runs import RunGrant
 from orqen_core.settings import Settings
+from orqen_harness.adapter import ToolSpec
 from orqen_harness.protocol import Result, ResultStatus, Task
 from orqen_harness.tools import ProblemTool, ToolConfigError, resolve
 from orqen_workers import events, sandbox
@@ -107,6 +108,16 @@ def interpret(returncode: int | None, out: bytes, err: bytes) -> Outcome:
             return Outcome(result, Verdict.ERROR, result.error)
 
 
+def problem_tools(tools_spec: Any) -> list[ToolSpec]:
+    """A problem's tools as the task carries them. A bad spec is the setter's error."""
+    try:
+        return resolve(TOOLS.validate_python(tools_spec))
+    except ValidationError as exc:
+        raise Poison(f"problem tools_spec is invalid: {exc.error_count()} errors") from exc
+    except ToolConfigError as exc:
+        raise Poison(f"problem tools_spec is invalid: {exc}") from exc
+
+
 def pick_model(payload: dict[str, Any], allowed: list[str]) -> str:
     """The gateway refuses a model the problem doesn't allow; this guards older rows."""
     wanted = payload.get("model")
@@ -156,12 +167,7 @@ class Executor:
         if row.done or row.status != SubmissionStatus.RUNNING:
             return
 
-        try:
-            tools = resolve(TOOLS.validate_python(row.tools_spec))
-        except ValidationError as exc:
-            raise Poison(f"problem tools_spec is invalid: {exc.error_count()} errors") from exc
-        except ToolConfigError as exc:
-            raise Poison(f"problem tools_spec is invalid: {exc}") from exc
+        tools = problem_tools(row.tools_spec)
         max_temperature = float(row.max_temperature)
         grant = RunGrant(
             tenant_id=msg.tenant_id,
