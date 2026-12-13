@@ -92,7 +92,7 @@ class MessagesApiAdapter:
         if params.system:
             body["system"] = params.system
         if tools:
-            body["tools"] = [t.model_dump() for t in tools]
+            body["tools"] = [t.for_model() for t in tools]
         try:
             resp = await self._client.post(self._url, json=body, headers=self._headers)
         except httpx.HTTPError as exc:

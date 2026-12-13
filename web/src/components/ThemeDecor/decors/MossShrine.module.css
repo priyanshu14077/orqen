@@ -1,0 +1,79 @@
+/* Night forest: cedar silhouettes at the edges, a mossy stone lantern, low mist and
+   fireflies. The trees are only a shade lighter than the page, so text stays crisp. */
+.forest {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(50% 35% at 50% 100%, rgb(167 208 107 / 0.07), transparent 70%),
+    linear-gradient(to bottom, #0a120d 0%, #0b150f 60%, #0e1a12 100%);
+}
+
+.trees {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mist {
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  bottom: 6vh;
+  height: 22vh;
+  background: radial-gradient(50% 50% at 50% 50%, rgb(200 220 190 / 0.05), transparent 70%);
+  animation: mist 30s var(--ease-in-out) infinite alternate;
+}
+
+.firefly {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #f4e58a;
+  box-shadow: 0 0 8px 2px rgb(244 229 138 / 0.6);
+  animation:
+    wander var(--t) var(--ease-in-out) infinite alternate,
+    glow 3.2s var(--ease-in-out) infinite alternate;
+  animation-delay: var(--d), var(--d);
+}
+
+@keyframes wander {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  33% {
+    transform: translate3d(30px, -24px, 0);
+  }
+  66% {
+    transform: translate3d(-18px, -50px, 0);
+  }
+  100% {
+    transform: translate3d(22px, -80px, 0);
+  }
+}
+@keyframes glow {
+  from {
+    opacity: 0.1;
+  }
+  to {
+    opacity: 0.55;
+  }
+}
+@keyframes mist {
+  from {
+    transform: translate3d(-6%, 0, 0);
+  }
+  to {
+    transform: translate3d(6%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mist {
+    animation: none;
+  }
+  .firefly {
+    display: none;
+  }
+}

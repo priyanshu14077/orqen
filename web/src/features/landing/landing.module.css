@@ -84,7 +84,9 @@
   border: 1px solid var(--fg-bright);
 }
 .primary:hover {
-  background: #ffffff;
+  /* One step past --fg-bright: white on dark themes, black on light ones, so the
+     --bg-coloured label stays readable in Paper Lantern and Arctic. */
+  background: light-dark(#000000, #ffffff);
   color: var(--bg);
 }
 .outline {

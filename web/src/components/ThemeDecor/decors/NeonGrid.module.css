@@ -1,0 +1,94 @@
+/* Black overhead, a magenta haze at the horizon, and a grid floor rolling toward you.
+   The horizon sits low, so the busiest part of the art stays under the content. */
+.sky {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(70% 30% at 50% 66%, rgb(255 79 216 / 0.08), transparent 70%),
+    linear-gradient(to bottom, #07041a 0%, #0a0522 50%, #0d0628 66%, #07041a 67%);
+}
+
+.stars {
+  position: absolute;
+  inset: 0 0 40% 0;
+  background-image:
+    radial-gradient(rgb(246 243 255 / 0.5) 1px, transparent 1.5px),
+    radial-gradient(rgb(52 231 255 / 0.4) 1px, transparent 1.5px);
+  background-size: 170px 130px, 260px 210px;
+  background-position: 20px 40px, 110px 10px;
+  mask-image: linear-gradient(to bottom, black, transparent);
+  opacity: 0.6;
+  animation: twinkle 4s steps(4) infinite alternate;
+}
+
+.ridge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(66vh - 120px);
+  width: 100%;
+  height: 120px;
+  opacity: 0.14;
+}
+
+.floor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 66.6vh;
+  bottom: 0;
+  overflow: hidden;
+  perspective: 260px;
+  perspective-origin: 50% 0;
+  opacity: 0.26;
+  mask-image: linear-gradient(to bottom, transparent, black 35%);
+}
+.plane {
+  position: absolute;
+  left: -60%;
+  right: -60%;
+  top: 0;
+  height: 300%;
+  transform-origin: 50% 0;
+  transform: rotateX(70deg);
+  background-image:
+    linear-gradient(rgb(255 79 216 / 0.55) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(52 231 255 / 0.4) 1px, transparent 1px);
+  background-size: 56px 56px;
+  animation: roll 2.2s linear infinite;
+}
+
+.horizon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 66.6vh;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(52 231 255 / 0.6), rgb(255 79 216 / 0.6), transparent);
+  box-shadow: 0 0 12px rgb(255 79 216 / 0.5);
+  opacity: 0.4;
+}
+
+@keyframes roll {
+  from {
+    transform: rotateX(70deg) translateY(0);
+  }
+  to {
+    transform: rotateX(70deg) translateY(56px);
+  }
+}
+@keyframes twinkle {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plane,
+  .stars {
+    animation: none;
+  }
+}

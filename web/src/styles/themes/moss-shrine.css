@@ -1,0 +1,216 @@
+/*
+ * Moss Shrine: a dark forest theme. Deep cedar greens, moss, and old gold, with
+ * fireflies drifting through the backdrop. Passes release a few fireflies, fails
+ * rustle, the live log carries a drift of mist, and the final score glows like a
+ * lantern flame.
+ *
+ * Only tokens and decoration change. Every text colour keeps 4.5:1 on every surface
+ * (src/styles/contrast.test.ts). Every effect is off under prefers-reduced-motion.
+ */
+[data-theme="moss-shrine"] {
+  /* Surfaces: forest floor at night. */
+  --bg: #0a120d;
+  --panel: #101b14;
+  --panel-2: #17251b;
+  --surface-raised: #0d1710;
+  --hover: #142019;
+  --track: #17261c;
+  --track-2: #213427;
+  --input-bg: #07100a;
+
+  /* Lines */
+  --line: #1b2b20;
+  --line-faint: #111c15;
+  --line-strong: #293e2f;
+  --input-line: #25382a;
+  --sep: #3c5642;
+
+  /* Text: pale lichen. */
+  --fg-bright: #f2f5e6;
+  --fg: #d4ddc4;
+  --fg-prose: #c3cdb1;
+  --fg-dim: #94a686;
+  --fg-mute: #96a888;
+  --fg-faint: #45584a;
+  --selection: #34492f;
+
+  /* Verdicts: forest-lit. */
+  --verdict-pass: #92dd6c;
+  --verdict-fail: #ff7d6e;
+  --verdict-limit: #e9c55c;
+  --verdict-error: #f19c57;
+  --verdict-budget: #d99ce9;
+  --verdict-system: #a4ae9d;
+  --accent: #e4c15e; /* old gold */
+  --accent-2: #a7d06b; /* new moss */
+
+  --primary-bg: linear-gradient(100deg, #e7c665, #c9a640);
+  --primary-line: #d7b652;
+  --primary-hover: linear-gradient(100deg, #f1d47f, #d8b653);
+  --primary-fg: #131a0b;
+
+  --font-display: var(--font-serif), Georgia, serif;
+  --glow: 0 0 16px rgb(228 193 94 / 0.45);
+
+  color-scheme: dark;
+}
+
+[data-theme="moss-shrine"] h1,
+[data-theme="moss-shrine"] h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+[data-theme="moss-shrine"] h1 {
+  font-size: calc(var(--text-xl) * 1.35);
+  text-shadow: 0 0 20px rgb(228 193 94 / 0.25);
+}
+
+[data-theme="moss-shrine"] a:focus-visible,
+[data-theme="moss-shrine"] button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* PASS: a handful of fireflies lift off the verdict. */
+[data-theme="moss-shrine"] [data-verdict][data-landed] {
+  position: relative;
+  display: inline-block;
+}
+[data-theme="moss-shrine"] [data-verdict="PASS"][data-landed]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: #f4e58a;
+  box-shadow:
+    -14px -4px 3px 0 #f4e58a,
+    12px -8px 3px 0 #c9ec8a,
+    -6px 8px 3px 0 #f4e58a,
+    18px 6px 3px 0 #f4e58a,
+    2px -14px 3px 0 #c9ec8a;
+  animation: shrine-fireflies 1100ms var(--ease-out) forwards;
+}
+@keyframes shrine-fireflies {
+  from {
+    opacity: 1;
+    translate: -50% -50%;
+  }
+  to {
+    opacity: 0;
+    translate: -50% -180%;
+  }
+}
+
+/* FAIL: the leaves rustle. */
+[data-theme="moss-shrine"] [data-verdict="FAIL"][data-landed] {
+  transform-origin: 50% 100%;
+  animation: shrine-rustle 420ms var(--ease-out);
+}
+@keyframes shrine-rustle {
+  0%,
+  100% {
+    rotate: 0deg;
+  }
+  25% {
+    rotate: -3deg;
+  }
+  60% {
+    rotate: 2deg;
+  }
+}
+
+/* The live log: mist drifts slowly across. */
+[data-theme="moss-shrine"] [data-live="true"] {
+  overflow: clip;
+}
+[data-theme="moss-shrine"] [data-live="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(40% 60% at 50% 50%, rgb(210 230 200 / 0.05), transparent 70%);
+  animation: shrine-mist 5s var(--ease-in-out) infinite alternate;
+}
+@keyframes shrine-mist {
+  from {
+    translate: -40% 0;
+  }
+  to {
+    translate: 40% 0;
+  }
+}
+
+/* The final score glows like a flame behind paper. */
+[data-theme="moss-shrine"] [data-final] {
+  font-family: var(--font-display);
+  font-size: 1.25em;
+  font-weight: 400;
+  text-shadow: var(--glow);
+  animation: shrine-flame 1.4s var(--ease-out);
+}
+[data-theme="moss-shrine"] [data-final="pass"] {
+  color: var(--accent);
+}
+@keyframes shrine-flame {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  70% {
+    opacity: 0.6;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* A contest accept: a gust of leaves blows through the cell. */
+[data-theme="moss-shrine"] [data-flash="true"] {
+  position: relative;
+  overflow: hidden;
+}
+[data-theme="moss-shrine"] [data-flash="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    160deg,
+    transparent 0 7px,
+    rgb(167 208 107 / 0.3) 7px 9px,
+    transparent 9px 16px
+  );
+  animation: shrine-gust 850ms var(--ease-out) forwards;
+}
+@keyframes shrine-gust {
+  from {
+    opacity: 1;
+    translate: -100% 20%;
+  }
+  to {
+    opacity: 0;
+    translate: 100% -20%;
+  }
+}
+
+/* The brand mark: a small gold flame on a moss stone. */
+[data-theme="moss-shrine"] [data-brand-mark] {
+  border-radius: 50% 50% 2px 2px;
+  background: linear-gradient(to bottom, #f4e58a, var(--accent) 55%, #5e7a3a 56%);
+  box-shadow: var(--glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="moss-shrine"] [data-live="true"]::after,
+  [data-theme="moss-shrine"] [data-flash="true"]::after,
+  [data-theme="moss-shrine"] [data-verdict][data-landed]::after {
+    display: none;
+  }
+}

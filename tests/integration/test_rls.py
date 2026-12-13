@@ -225,6 +225,143 @@ async def test_hidden_test_outputs_stay_hidden(conn: AsyncConnection) -> None:
     assert await scalar(conn, "SELECT count(*) FROM judging.sample_test_outputs") == 1
 
 
+async def steps_on_a_sample_and_a_hidden_test(c: AsyncConnection, sub: UUID) -> None:
+    """Owner-only: one tool call on sample test 1 and one on hidden test 4."""
+    await as_owner(c)
+    await c.execute(
+        text(
+            "INSERT INTO judging.test_steps (submission_id, test_case_id, tenant_id, attempt,"
+            " seq, kind, tool_name, ok, detail) SELECT :s, id, tenant_id, 1, 1, 'tool_call',"
+            ' \'calculator\', true, \'{"input": {"expression": "2+2"}, "output": 4}\''
+            " FROM authoring.test_cases WHERE problem_id = :p AND ordinal IN (1, 4)"
+        ),
+        {"s": sub, "p": PROBLEM},
+    )
+
+
+async def test_contestants_see_step_details_on_sample_tests_only(conn: AsyncConnection) -> None:
+    await act(conn, DbRole.CONTESTANT, CONTESTANT)
+    sub, _, _, _ = await submit(conn, CONTESTANT)
+    await steps_on_a_sample_and_a_hidden_test(conn, sub)
+
+    await act(conn, DbRole.CONTESTANT, CONTESTANT)
+    assert await scalar(conn, "SELECT count(tool_name) FROM judging.test_steps") == 2
+    await fails(conn, "SELECT detail FROM judging.test_steps", "permission denied")
+    assert await scalar(conn, "SELECT count(*) FROM judging.sample_test_steps") == 1
+    await fails(conn, "SELECT * FROM judging.authored_test_steps", "permission denied")
+    await fails(
+        conn,
+        "INSERT INTO judging.test_steps (submission_id, test_case_id, tenant_id, attempt,"
+        " seq, kind, ok) SELECT :s, test_case_id, tenant_id, 9, 9, 'program', true"
+        " FROM judging.test_steps LIMIT 1",
+        "permission denied",
+        s=sub,
+    )
+
+
+async def test_nobody_else_sees_a_contestants_steps(conn: AsyncConnection) -> None:
+    await act(conn, DbRole.CONTESTANT, CONTESTANT)
+    sub, _, _, _ = await submit(conn, CONTESTANT)
+    await steps_on_a_sample_and_a_hidden_test(conn, sub)
+
+    # The author of the problem is also an admin; as a plain contestant they see nothing.
+    await act(conn, DbRole.CONTESTANT, AUTHOR)
+    assert await scalar(conn, "SELECT count(*) FROM judging.test_steps") == 0
+    assert await scalar(conn, "SELECT count(*) FROM judging.sample_test_steps") == 0
+    # A setter who didn't write the problem sees no details.
+    await act(conn, DbRole.SETTER, CONTESTANT)
+    assert await scalar(conn, "SELECT count(*) FROM judging.authored_test_steps") == 0
+    # Another tenant's worker sees nothing.
+    await act(conn, DbRole.WORKER, tenant=RIVAL_TENANT)
+    assert await scalar(conn, "SELECT count(*) FROM judging.test_steps") == 0
+
+
+async def test_setters_and_admins_see_every_step_detail(conn: AsyncConnection) -> None:
+    await act(conn, DbRole.CONTESTANT, CONTESTANT)
+    sub, _, _, _ = await submit(conn, CONTESTANT)
+    await steps_on_a_sample_and_a_hidden_test(conn, sub)
+
+    await act(conn, DbRole.SETTER, AUTHOR)
+    assert await scalar(conn, "SELECT count(detail) FROM judging.authored_test_steps") == 2
+    await act(conn, DbRole.ADMIN, AUTHOR)
+    assert await scalar(conn, "SELECT count(detail) FROM judging.test_steps") == 2
+
+
+async def test_a_setter_sees_no_hidden_details_on_someone_elses_problem(
+    conn: AsyncConnection,
+) -> None:
+    await act(conn, DbRole.SETTER, CONTESTANT)
+    sub, _, _, _ = await submit(conn, CONTESTANT)
+    await steps_on_a_sample_and_a_hidden_test(conn, sub)
+
+    await act(conn, DbRole.SETTER, CONTESTANT)
+    await fails(conn, "SELECT detail FROM judging.test_steps", "permission denied")
+    assert await scalar(conn, "SELECT count(*) FROM judging.sample_test_steps") == 1
+    assert await scalar(conn, "SELECT count(*) FROM judging.authored_test_steps") == 0
+
+
+async def test_another_tenants_admin_sees_no_steps(conn: AsyncConnection) -> None:
+    await act(conn, DbRole.CONTESTANT, CONTESTANT)
+    sub, _, _, _ = await submit(conn, CONTESTANT)
+    await steps_on_a_sample_and_a_hidden_test(conn, sub)
+
+    await act(conn, DbRole.ADMIN, AUTHOR, tenant=RIVAL_TENANT)
+    assert await scalar(conn, "SELECT count(*) FROM judging.test_steps") == 0
+    assert await scalar(conn, "SELECT count(*) FROM judging.authored_test_steps") == 0
+
+
+async def test_a_retry_keeps_its_own_steps_and_a_redelivery_adds_none(
+    conn: AsyncConnection,
+) -> None:
+    await act(conn, DbRole.CONTESTANT, CONTESTANT)
+    sub, _, _, _ = await submit(conn, CONTESTANT)
+    await act(conn, DbRole.WORKER)
+    insert = (
+        "INSERT INTO judging.test_steps (submission_id, test_case_id, tenant_id, attempt,"
+        " seq, kind, ok) SELECT :s, id, tenant_id, :a, 1, 'model_call', true"
+        " FROM authoring.test_cases WHERE problem_id = :p AND ordinal = 1"
+        " ON CONFLICT DO NOTHING"
+    )
+    for attempt in (1, 1, 2):
+        await conn.execute(text(insert), {"s": sub, "p": PROBLEM, "a": attempt})
+    assert await scalar(conn, "SELECT count(*) FROM judging.test_steps") == 2
+    assert await scalar(conn, "SELECT bool_or(self_reported) FROM judging.test_steps") is False
+
+
+async def test_step_details_are_capped_and_go_with_their_submission(
+    conn: AsyncConnection,
+) -> None:
+    await act(conn, DbRole.CONTESTANT, CONTESTANT)
+    sub, _, _, _ = await submit(conn, CONTESTANT)
+    await steps_on_a_sample_and_a_hidden_test(conn, sub)
+    await fails(
+        conn,
+        "INSERT INTO judging.test_steps (submission_id, test_case_id, tenant_id, attempt,"
+        " seq, kind, ok, detail) SELECT :s, id, tenant_id, 1, 2, 'program', true,"
+        " jsonb_build_object('x', repeat('a', 20000))"
+        " FROM authoring.test_cases WHERE problem_id = :p AND ordinal = 1",
+        "check",
+        s=sub,
+        p=PROBLEM,
+    )
+    await conn.execute(text("DELETE FROM judging.submissions WHERE id = :s"), {"s": sub})
+    assert await scalar(conn, "SELECT count(*) FROM judging.test_steps") == 0
+
+
+async def test_a_tool_step_names_its_tool_and_no_other_step_does(conn: AsyncConnection) -> None:
+    await act(conn, DbRole.CONTESTANT, CONTESTANT)
+    sub, _, _, _ = await submit(conn, CONTESTANT)
+    await as_owner(conn)
+    insert = (
+        "INSERT INTO judging.test_steps (submission_id, test_case_id, tenant_id, attempt,"
+        " seq, kind, tool_name, ok) SELECT :s, id, tenant_id, 1, 1, :k, :n, true"
+        " FROM authoring.test_cases WHERE problem_id = :p AND ordinal = 1"
+    )
+    await fails(conn, insert, "check", s=sub, p=PROBLEM, k="tool_call", n=None)
+    await fails(conn, insert, "check", s=sub, p=PROBLEM, k="model_call", n="calculator")
+    await fails(conn, insert, "check", s=sub, p=PROBLEM, k="tool_call", n="")
+
+
 async def test_a_problem_in_an_upcoming_contest_is_hidden(conn: AsyncConnection) -> None:
     upcoming = await contest(conn, "1 hour", "3 hours")
     await act(conn, DbRole.CONTESTANT, CONTESTANT)
