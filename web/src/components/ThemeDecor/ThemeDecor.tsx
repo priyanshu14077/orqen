@@ -4,12 +4,14 @@ import { useSyncExternalStore, type ComponentType } from "react";
 
 import { parseTheme, type Theme } from "@/lib/theme";
 
+import { PaperLantern } from "./decors/PaperLantern";
 import { StudioDusk } from "./decors/StudioDusk";
 import styles from "./ThemeDecor.module.css";
 
 /** Each theme's backdrop. A theme without one (terminal) draws nothing. */
 const DECOR: Partial<Record<Theme, ComponentType>> = {
   "studio-dusk": StudioDusk,
+  "paper-lantern": PaperLantern,
 };
 
 function subscribe(onChange: () => void) {
