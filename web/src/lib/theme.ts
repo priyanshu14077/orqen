@@ -2,7 +2,7 @@
  * Site themes. The choice lives in a cookie so the server renders `<html data-theme>`
  * on the first byte: no flash of the wrong theme, and no script before paint.
  */
-export const THEMES = ["terminal", "studio-dusk", "paper-lantern", "deep-sea"] as const;
+export const THEMES = ["terminal", "studio-dusk", "paper-lantern", "deep-sea", "neon-grid"] as const;
 export type Theme = (typeof THEMES)[number];
 
 export const DEFAULT_THEME: Theme = "terminal";
@@ -13,6 +13,7 @@ export const THEME_LABEL: Record<Theme, string> = {
   "studio-dusk": "studio dusk",
   "paper-lantern": "paper lantern",
   "deep-sea": "deep sea",
+  "neon-grid": "neon grid",
 };
 
 /** Browser chrome colour (mobile address bar) for each theme's background. */
@@ -21,6 +22,7 @@ export const THEME_COLOR: Record<Theme, string> = {
   "studio-dusk": "#130d22",
   "paper-lantern": "#f4ecdd",
   "deep-sea": "#040a13",
+  "neon-grid": "#07041a",
 };
 
 export type ThemeInfo = {
@@ -63,6 +65,13 @@ export const THEME_INFO: Record<Theme, ThemeInfo> = {
     tags: ["ocean", "blue", "cyan", "teal", "glow", "underwater"],
     swatch: ["#040a13", "#3ad7ee", "#2fe3bf"],
     assets: ["Space Grotesk display font", "SVG jellyfish backdrop"],
+  },
+  "neon-grid": {
+    description: "Synthwave night: magenta and cyan over a rolling grid.",
+    scheme: "dark",
+    tags: ["neon", "synthwave", "retro", "magenta", "cyan", "80s"],
+    swatch: ["#07041a", "#ff4fd8", "#34e7ff"],
+    assets: ["Orbitron display font", "CSS grid and SVG ridge backdrop"],
   },
 };
 

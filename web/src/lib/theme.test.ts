@@ -10,6 +10,7 @@ describe("parseTheme", () => {
     ["paper-lantern ", "terminal"],
     ["deep-sea", "deep-sea"],
     ["deep_sea", "terminal"],
+    ["neon-grid", "neon-grid"],
     [undefined, "terminal"],
     [null, "terminal"],
     ["", "terminal"],

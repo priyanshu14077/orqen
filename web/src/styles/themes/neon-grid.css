@@ -1,0 +1,79 @@
+/*
+ * Neon Grid: a dark synthwave theme. Ink-black indigo, hot magenta and electric cyan,
+ * with a perspective grid running to a glowing horizon. Passes flash a neon cross,
+ * fails glitch, the live log gets a scanline sweep, and contest accepts fire lasers.
+ *
+ * Only tokens and decoration change. Every text colour keeps 4.5:1 on every surface
+ * (src/styles/contrast.test.ts). Every effect is off under prefers-reduced-motion.
+ */
+[data-theme="neon-grid"] {
+  /* Surfaces: midnight indigo, almost black. */
+  --bg: #07041a;
+  --panel: #0e0923;
+  --panel-2: #160f30;
+  --surface-raised: #0b071e;
+  --hover: #130c2a;
+  --track: #181033;
+  --track-2: #251a4a;
+  --input-bg: #050312;
+
+  /* Lines: faint neon tubes. */
+  --line: #231a48;
+  --line-faint: #130d2a;
+  --line-strong: #362868;
+  --input-line: #2f245c;
+  --sep: #4e3f8e;
+
+  /* Text: cool white with a violet cast. */
+  --fg-bright: #f6f3ff;
+  --fg: #dcd6f5;
+  --fg-prose: #c9c1ea;
+  --fg-dim: #9a90c8;
+  --fg-mute: #9c92ca;
+  --fg-faint: #463a78;
+  --selection: #4a1a66;
+
+  /* Verdicts: neon signage. */
+  --verdict-pass: #49ffb8;
+  --verdict-fail: #ff4f7e;
+  --verdict-limit: #ffe14d;
+  --verdict-error: #ff9a4d;
+  --verdict-budget: #ff7cf2;
+  --verdict-system: #a39dc4;
+  --accent: #34e7ff; /* electric cyan */
+  --accent-2: #ff4fd8; /* hot magenta */
+
+  --primary-bg: linear-gradient(100deg, #ff4fd8, #34e7ff);
+  --primary-line: #ff4fd8;
+  --primary-hover: linear-gradient(100deg, #ff7ae2, #6aeeff);
+  --primary-fg: #0a0418;
+
+  --font-display: var(--font-orbitron), var(--font-mono);
+  --glow: 0 0 14px rgb(255 79 216 / 0.55);
+
+  color-scheme: dark;
+}
+
+[data-theme="neon-grid"] h1,
+[data-theme="neon-grid"] h2 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+[data-theme="neon-grid"] h1 {
+  text-transform: uppercase;
+  font-size: calc(var(--text-xl) * 0.95);
+  text-shadow:
+    0 0 10px rgb(255 79 216 / 0.55),
+    0 0 26px rgb(52 231 255 / 0.25);
+}
+[data-theme="neon-grid"] h2 {
+  font-size: 0.9em;
+}
+
+[data-theme="neon-grid"] a:focus-visible,
+[data-theme="neon-grid"] button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 8px rgb(52 231 255 / 0.5);
+}
