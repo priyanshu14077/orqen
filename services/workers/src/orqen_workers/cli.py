@@ -25,7 +25,7 @@ from orqen_core.logging import configure_logging, get_logger
 from orqen_core.settings import Settings, get_settings
 from orqen_workers import sandbox
 from orqen_workers.consumer import Consumer
-from orqen_workers.executor import DockerRunner, Executor, Runner, make_runner
+from orqen_workers.executor import Executor, make_sandbox
 from orqen_workers.grader import Grader
 from orqen_workers.orchestrator import Caps, Orchestrator
 from orqen_workers.watchdog import Watchdog
@@ -48,10 +48,10 @@ async def bootstrap() -> None:
 
 
 async def serve(names: list[str], settings: Settings, concurrency: int) -> None:
-    runner: Runner | None = None
+    runner: sandbox.SandboxRunner | None = None
     if "executor" in names:
-        runner = make_runner(settings)
-        if isinstance(runner, DockerRunner):
+        runner = make_sandbox(settings)
+        if isinstance(runner, sandbox.DockerSandbox):
             try:
                 await sandbox.preflight(runner.cfg)
             except sandbox.SandboxUnavailable as exc:

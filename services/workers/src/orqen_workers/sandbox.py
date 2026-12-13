@@ -1,17 +1,29 @@
-"""One locked-down container per test run.
+"""Where a test run executes: `SandboxRunner.run(RunSpec) -> RunResult`.
 
-The executor starts the sandbox image with `docker run`, writes the task to its stdin
-and reads the result from its stdout, as it would with a subprocess. The flags below
-are the whole security boundary, so each one carries its reason; sandbox/README.md
-lists what each contains and tests/sandbox/ attacks every one of them.
+Every run, whatever it executes, goes through this one seam:
 
-The container is not started with `--rm`: after it exits the executor asks Docker
+    DockerSandbox      one locked-down container per run; the default, and the only
+                       runtime for anyone outside the team
+    SubprocessSandbox  a host process with a bare environment; for tests and CI,
+                       which have no sandbox image. It contains nothing.
+
+A run gets its input on stdin and answers on stdout. `RunResult` reports how it ended
+(exit code, output, duration, why it was killed) without judging it; the executor
+turns that into a verdict.
+
+DockerSandbox's flags are the whole security boundary, so each one carries its reason;
+sandbox/README.md lists what each contains and tests/sandbox/ attacks every one of
+them. The container is not started with `--rm`: after it exits the runner asks Docker
 whether the kernel killed it for memory, then removes it.
 """
 
 import asyncio
+import os
+import sys
+import time
 import uuid
 from dataclasses import dataclass
+from typing import Literal, Protocol
 
 from orqen_core.logging import get_logger
 
@@ -34,16 +46,52 @@ class SandboxConfig:
 
 
 @dataclass(frozen=True)
-class ContainerExit:
-    returncode: int | None
+class RunSpec:
+    stdin: bytes
+    timeout_s: float
+    memory_mb: int
+    # Replaces the image's entrypoint and arguments. Empty runs the harness. The
+    # attack tests use it to run hostile code directly.
+    command: tuple[str, ...] = ()
+
+
+KilledReason = Literal["timeout", "memory"]
+
+
+@dataclass(frozen=True)
+class RunResult:
+    exit_code: int | None
     stdout: bytes
     stderr: bytes
-    timed_out: bool = False
-    oom_killed: bool = False
+    duration_ms: int
+    killed: KilledReason | None = None
+    # The runtime itself failed (Docker missing, the container never started): the
+    # run says nothing about the submission.
+    fault: str | None = None
+
+
+class SandboxRunner(Protocol):
+    # The proxy as a run sees it; the executor puts it in the task.
+    proxy_url: str
+
+    async def run(self, spec: RunSpec) -> RunResult: ...
 
 
 class SandboxUnavailable(Exception):
     """Docker, the image or the network is missing: no run can start."""
+
+
+# `docker run` exits 125 when the daemon couldn't start the container at all.
+DOCKER_RUN_FAILED = 125
+
+
+def _tail(err: bytes) -> str:
+    lines = err.decode(errors="replace").strip().splitlines()
+    return lines[-1][:300] if lines else ""
+
+
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
 
 
 def docker_flags(cfg: SandboxConfig, memory_mb: int) -> list[str]:
@@ -108,44 +156,97 @@ async def preflight(cfg: SandboxConfig) -> None:
         raise SandboxUnavailable(f"network {cfg.network!r} must be internal")
 
 
-async def run(
-    cfg: SandboxConfig,
-    stdin: bytes,
-    memory_mb: int,
-    timeout_s: float,
-    command: tuple[str, ...] = (),
-) -> ContainerExit:
-    """Run the image once with `stdin`. `command` replaces the entrypoint's arguments;
-    the attack tests use it, the executor doesn't."""
-    name = f"orqen-run-{uuid.uuid4().hex[:16]}"
-    proc = await asyncio.create_subprocess_exec(
-        "docker",
-        "run",
-        "--interactive",
-        "--name",
-        name,
-        *docker_flags(cfg, memory_mb),
-        *(("--entrypoint", command[0]) if command else ()),
-        cfg.image,
-        *command[1:],
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
+class DockerSandbox:
+    def __init__(self, cfg: SandboxConfig) -> None:
+        self.cfg = cfg
+        self.proxy_url = cfg.proxy_url
+
+    async def run(self, spec: RunSpec) -> RunResult:
+        started = time.monotonic()
         try:
-            out, err = await asyncio.wait_for(proc.communicate(stdin), timeout_s + START_GRACE_S)
+            return await self._run(spec, started)
+        except FileNotFoundError:
+            return RunResult(
+                None, b"", b"", _elapsed_ms(started), fault="the docker CLI is not installed"
+            )
+
+    async def _run(self, spec: RunSpec, started: float) -> RunResult:
+        cfg, command = self.cfg, spec.command
+        name = f"orqen-run-{uuid.uuid4().hex[:16]}"
+        proc = await asyncio.create_subprocess_exec(
+            "docker",
+            "run",
+            "--interactive",
+            "--name",
+            name,
+            *docker_flags(cfg, spec.memory_mb),
+            *(("--entrypoint", command[0]) if command else ()),
+            cfg.image,
+            *command[1:],
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            try:
+                out, err = await asyncio.wait_for(
+                    proc.communicate(spec.stdin), spec.timeout_s + START_GRACE_S
+                )
+            except TimeoutError:
+                # Killing the CLI would leave the container running: kill the container.
+                await _docker("kill", name)
+                out, err = await proc.communicate()
+                return RunResult(proc.returncode, out, err, _elapsed_ms(started), killed="timeout")
+            if proc.returncode == DOCKER_RUN_FAILED:
+                return RunResult(
+                    proc.returncode,
+                    out,
+                    err,
+                    _elapsed_ms(started),
+                    fault=f"sandbox did not start: {_tail(err)}",
+                )
+            oom = False
+            if proc.returncode != 0:
+                code, state, _ = await _docker("inspect", "--format", "{{.State.OOMKilled}}", name)
+                oom = code == 0 and state.strip() == b"true"
+            return RunResult(
+                proc.returncode,
+                out,
+                err,
+                _elapsed_ms(started),
+                killed="memory" if oom else None,
+            )
+        finally:
+            code, _, err = await _docker("rm", "--force", name)
+            if code != 0 and b"No such container" not in err:
+                log.warning("sandbox.remove_failed", container=name, error=err.decode()[-200:])
+
+
+def bare_env() -> dict[str, str]:
+    """A host run's whole environment. Nothing from the worker's own env leaks in."""
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONUNBUFFERED": "1"}
+
+
+class SubprocessSandbox:
+    """Runs on the host with a bare environment. Enforces the time limit only."""
+
+    def __init__(self, proxy_url: str) -> None:
+        self.proxy_url = proxy_url
+
+    async def run(self, spec: RunSpec) -> RunResult:
+        started = time.monotonic()
+        command = spec.command or (sys.executable, "-m", "orqen_harness")
+        proc = await asyncio.create_subprocess_exec(
+            *command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=bare_env(),
+        )
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(spec.stdin), spec.timeout_s)
         except TimeoutError:
-            # Killing the CLI would leave the container running: kill the container.
-            await _docker("kill", name)
+            proc.kill()
             out, err = await proc.communicate()
-            return ContainerExit(proc.returncode, out, err, timed_out=True)
-        oom = False
-        if proc.returncode != 0:
-            code, state, _ = await _docker("inspect", "--format", "{{.State.OOMKilled}}", name)
-            oom = code == 0 and state.strip() == b"true"
-        return ContainerExit(proc.returncode, out, err, oom_killed=oom)
-    finally:
-        code, _, err = await _docker("rm", "--force", name)
-        if code != 0 and b"No such container" not in err:
-            log.warning("sandbox.remove_failed", container=name, error=err.decode()[-200:])
+            return RunResult(proc.returncode, out, err, _elapsed_ms(started), killed="timeout")
+        return RunResult(proc.returncode, out, err, _elapsed_ms(started))
