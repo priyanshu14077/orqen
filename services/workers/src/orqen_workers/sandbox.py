@@ -18,7 +18,9 @@ whether the kernel killed it for memory, then removes it.
 """
 
 import asyncio
+import contextlib
 import os
+import signal
 import sys
 import time
 import uuid
@@ -61,8 +63,11 @@ KilledReason = Literal["timeout", "memory"]
 @dataclass(frozen=True)
 class RunResult:
     exit_code: int | None
+    # Partial, or empty, when the run was killed.
     stdout: bytes
     stderr: bytes
+    # Wall time as the worker saw it, including the runtime's own overhead (starting
+    # and inspecting a container); not a measure of the submission's speed.
     duration_ms: int
     killed: KilledReason | None = None
     # The runtime itself failed (Docker missing, the container never started): the
@@ -81,8 +86,13 @@ class SandboxUnavailable(Exception):
     """Docker, the image or the network is missing: no run can start."""
 
 
-# `docker run` exits 125 when the daemon couldn't start the container at all.
+# `docker run` exits 125 when the daemon couldn't start the container at all. Code in
+# the container can exit 125 too, so the runner also asks whether it ever started.
 DOCKER_RUN_FAILED = 125
+# A container that never started reports this start time.
+NEVER_STARTED = b"0001-01-01"
+# How long to wait for a killed run's pipes to close before giving up on its output.
+DRAIN_S = 2.0
 
 
 def _tail(err: bytes) -> str:
@@ -122,14 +132,25 @@ def docker_flags(cfg: SandboxConfig, memory_mb: int) -> list[str]:
     ]  # fmt: skip
 
 
+async def _drain(proc: asyncio.subprocess.Process) -> tuple[bytes, bytes]:
+    """Whatever a killed run had left in its pipes, without waiting on them forever."""
+    try:
+        return await asyncio.wait_for(proc.communicate(), DRAIN_S)
+    except TimeoutError:
+        return b"", b""
+
+
 async def _docker(*args: str, stdin: bytes | None = None) -> tuple[int, bytes, bytes]:
-    proc = await asyncio.create_subprocess_exec(
-        "docker",
-        *args,
-        stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker",
+            *args,
+            stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        return 127, b"", b"the docker CLI is not installed"
     try:
         out, err = await asyncio.wait_for(proc.communicate(stdin), DOCKER_TIMEOUT_S)
     except TimeoutError:
@@ -141,10 +162,9 @@ async def _docker(*args: str, stdin: bytes | None = None) -> tuple[int, bytes, b
 
 async def preflight(cfg: SandboxConfig) -> None:
     """Fail at startup, not on the first run, when the sandbox can't start."""
-    try:
-        code, _, err = await _docker("image", "inspect", "--format", "{{.Id}}", cfg.image)
-    except FileNotFoundError as exc:
-        raise SandboxUnavailable("the docker CLI is not installed") from exc
+    code, _, err = await _docker("image", "inspect", "--format", "{{.Id}}", cfg.image)
+    if code == 127:
+        raise SandboxUnavailable(err.decode())
     if code != 0:
         raise SandboxUnavailable(
             f"sandbox image {cfg.image!r} not found ({err.decode().strip()}); run `make sandbox`"
@@ -163,31 +183,29 @@ class DockerSandbox:
 
     async def run(self, spec: RunSpec) -> RunResult:
         started = time.monotonic()
-        try:
-            return await self._run(spec, started)
-        except FileNotFoundError:
-            return RunResult(
-                None, b"", b"", _elapsed_ms(started), fault="the docker CLI is not installed"
-            )
-
-    async def _run(self, spec: RunSpec, started: float) -> RunResult:
         cfg, command = self.cfg, spec.command
+        # Named before anything starts, so a cancel at any point still removes it.
         name = f"orqen-run-{uuid.uuid4().hex[:16]}"
-        proc = await asyncio.create_subprocess_exec(
-            "docker",
-            "run",
-            "--interactive",
-            "--name",
-            name,
-            *docker_flags(cfg, spec.memory_mb),
-            *(("--entrypoint", command[0]) if command else ()),
-            cfg.image,
-            *command[1:],
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
         try:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "docker",
+                    "run",
+                    "--interactive",
+                    "--name",
+                    name,
+                    *docker_flags(cfg, spec.memory_mb),
+                    *(("--entrypoint", command[0]) if command else ()),
+                    cfg.image,
+                    *command[1:],
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+            except FileNotFoundError:
+                return RunResult(
+                    None, b"", b"", _elapsed_ms(started), fault="the docker CLI is not installed"
+                )
             try:
                 out, err = await asyncio.wait_for(
                     proc.communicate(spec.stdin), spec.timeout_s + START_GRACE_S
@@ -195,9 +213,9 @@ class DockerSandbox:
             except TimeoutError:
                 # Killing the CLI would leave the container running: kill the container.
                 await _docker("kill", name)
-                out, err = await proc.communicate()
+                out, err = await _drain(proc)
                 return RunResult(proc.returncode, out, err, _elapsed_ms(started), killed="timeout")
-            if proc.returncode == DOCKER_RUN_FAILED:
+            if proc.returncode == DOCKER_RUN_FAILED and not await _started(name):
                 return RunResult(
                     proc.returncode,
                     out,
@@ -222,6 +240,13 @@ class DockerSandbox:
                 log.warning("sandbox.remove_failed", container=name, error=err.decode()[-200:])
 
 
+async def _started(name: str) -> bool:
+    """Whether the container ever ran. One that was never created, or never started,
+    can't have run the submission's code."""
+    code, out, _ = await _docker("inspect", "--format", "{{.State.StartedAt}}", name)
+    return code == 0 and not out.strip().startswith(NEVER_STARTED)
+
+
 def bare_env() -> dict[str, str]:
     """A host run's whole environment. Nothing from the worker's own env leaks in."""
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONUNBUFFERED": "1"}
@@ -242,11 +267,21 @@ class SubprocessSandbox:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=bare_env(),
+            # Its own process group, so a kill reaches every process it started.
+            start_new_session=True,
         )
         try:
             out, err = await asyncio.wait_for(proc.communicate(spec.stdin), spec.timeout_s)
         except TimeoutError:
-            proc.kill()
-            out, err = await proc.communicate()
+            _kill_group(proc)
+            out, err = await _drain(proc)
             return RunResult(proc.returncode, out, err, _elapsed_ms(started), killed="timeout")
+        except BaseException:
+            _kill_group(proc)
+            raise
         return RunResult(proc.returncode, out, err, _elapsed_ms(started))
+
+
+def _kill_group(proc: asyncio.subprocess.Process) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
