@@ -19,6 +19,46 @@ export const THEME_COLOR: Record<Theme, string> = {
   "studio-dusk": "#130d22",
 };
 
+export type ThemeInfo = {
+  /** One line for the picker. */
+  description: string;
+  scheme: "light" | "dark";
+  /** Extra search words; the scheme is searchable too. */
+  tags: readonly string[];
+  /** Background, then two accents: the picker's preview. */
+  swatch: readonly [string, string, string];
+  /** What the theme loads beyond the base page, shown in the picker. */
+  assets: readonly string[];
+};
+
+export const THEME_INFO: Record<Theme, ThemeInfo> = {
+  terminal: {
+    description: "Near-black and white, one blue accent. The reference design.",
+    scheme: "dark",
+    tags: ["mono", "minimal", "default"],
+    swatch: ["#0b0c0d", "#eef0f2", "#5b8cff"],
+    assets: ["no extra assets"],
+  },
+  "studio-dusk": {
+    description: "Violet dusk sky, amber sun and sakura petals.",
+    scheme: "dark",
+    tags: ["anime", "sunset", "purple", "pink"],
+    swatch: ["#130d22", "#ffa26b", "#ff7ab8"],
+    assets: ["M PLUS Rounded 1c display font", "SVG sky backdrop"],
+  },
+};
+
+/** Case-insensitive match on name, description, scheme and tags; every word must hit. */
+export function themeMatches(theme: Theme, query: string): boolean {
+  const info = THEME_INFO[theme];
+  const hay = [theme, THEME_LABEL[theme], info.description, info.scheme, ...info.tags].join(" ").toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => hay.includes(word));
+}
+
 /** Anything unknown, including a tampered cookie, falls back to the default. */
 export function parseTheme(value: string | undefined | null): Theme {
   return (THEMES as readonly string[]).includes(value ?? "") ? (value as Theme) : DEFAULT_THEME;
