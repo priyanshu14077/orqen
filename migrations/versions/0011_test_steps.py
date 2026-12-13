@@ -15,6 +15,9 @@ stdout tail). On hidden tests that can reveal the hidden input, so it follows th
   admins        everything in the tenant
   workers       read and insert, scoped to the tenant
 
+Writers must keep `detail` under its 16 KB cap (the grader truncates it): an
+oversized row would fail the grader's whole transaction on every redelivery.
+
 `self_reported` marks steps an agent program reported about itself. Its own code wrote
 them, so they are shown but never trusted for scoring.
 
@@ -42,7 +45,7 @@ def upgrade() -> None:
         attempt        integer NOT NULL CHECK (attempt >= 1),
         seq            integer NOT NULL CHECK (seq >= 1),
         kind           text NOT NULL CHECK (kind IN ('model_call', 'tool_call', 'program')),
-        tool_name      text CHECK (length(tool_name) <= 64),
+        tool_name      text CHECK (length(tool_name) BETWEEN 1 AND 64),
         ok             boolean NOT NULL,
         self_reported  boolean NOT NULL DEFAULT false,
         latency_ms     integer NOT NULL DEFAULT 0 CHECK (latency_ms >= 0),
@@ -66,7 +69,8 @@ def upgrade() -> None:
            st.ok, st.self_reported, st.latency_ms, st.detail
     FROM judging.test_steps st
     JOIN judging.submissions s ON s.id = st.submission_id
-    JOIN authoring.test_cases t ON t.id = st.test_case_id
+    JOIN authoring.test_cases t
+      ON t.id = st.test_case_id AND t.problem_id = s.problem_id
     WHERE t.is_sample
       AND s.tenant_id = identity.tenant_id()
       AND s.user_id = identity.user_id();
@@ -76,6 +80,8 @@ def upgrade() -> None:
            st.ok, st.self_reported, st.latency_ms, st.detail
     FROM judging.test_steps st
     JOIN judging.submissions s ON s.id = st.submission_id
+    JOIN authoring.test_cases t
+      ON t.id = st.test_case_id AND t.problem_id = s.problem_id
     WHERE s.tenant_id = identity.tenant_id()
       AND authoring.is_author(s.problem_id);
 
