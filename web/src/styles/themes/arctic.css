@@ -1,0 +1,68 @@
+/*
+ * Arctic: a light theme of icy blue-white surfaces and crisp slate text, with
+ * glacier blue for the accent. Passes crystallise into a frost star, fails shiver,
+ * the live log catches a frost glint, and contest accepts blow wind streaks.
+ *
+ * Only tokens and decoration change. Every text colour keeps 4.5:1 on every surface
+ * (src/styles/contrast.test.ts). Every effect is off under prefers-reduced-motion.
+ */
+[data-theme="arctic"] {
+  /* Surfaces: snow light, panels like fresh ice. */
+  --bg: #edf3f8;
+  --panel: #f7fafd;
+  --panel-2: #e2ebf2;
+  --surface-raised: #f3f7fb;
+  --hover: #e6eef5;
+  --track: #d8e3ec;
+  --track-2: #c4d4e1;
+  --input-bg: #fbfdff;
+
+  /* Lines */
+  --line: #d1dee8;
+  --line-faint: #e1eaf1;
+  --line-strong: #b5c8d7;
+  --input-line: #bfd0de;
+  --sep: #95abbe;
+
+  /* Text: slate. */
+  --fg-bright: #0c1a28;
+  --fg: #1c2e3f;
+  --fg-prose: #283b4d;
+  --fg-dim: #4a5f72;
+  --fg-mute: #4c6073;
+  --fg-faint: #9cb0c1;
+  --selection: #bcdcf3;
+
+  /* Verdicts: cold and clear. */
+  --verdict-pass: #1b6a44;
+  --verdict-fail: #b21f33;
+  --verdict-limit: #775600;
+  --verdict-error: #9e430a;
+  --verdict-budget: #862d96;
+  --verdict-system: #525e69;
+  --accent: #155fa3; /* glacier blue */
+  --accent-2: #0c7686; /* meltwater teal */
+
+  --primary-bg: linear-gradient(100deg, #1d5e9f, #164d85);
+  --primary-line: #164d85;
+  --primary-hover: linear-gradient(100deg, #18548f, #124276);
+  --primary-fg: #f6fbff;
+
+  --font-display: var(--font-grotesk), var(--font-mono);
+  --glow: 0 0 14px rgb(21 95 163 / 0.28);
+
+  color-scheme: light;
+}
+
+[data-theme="arctic"] h1,
+[data-theme="arctic"] h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+[data-theme="arctic"] a:focus-visible,
+[data-theme="arctic"] button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}

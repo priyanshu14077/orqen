@@ -2,7 +2,7 @@
  * Site themes. The choice lives in a cookie so the server renders `<html data-theme>`
  * on the first byte: no flash of the wrong theme, and no script before paint.
  */
-export const THEMES = ["terminal", "studio-dusk", "paper-lantern", "deep-sea", "neon-grid", "moss-shrine"] as const;
+export const THEMES = ["terminal", "studio-dusk", "paper-lantern", "deep-sea", "neon-grid", "moss-shrine", "arctic"] as const;
 export type Theme = (typeof THEMES)[number];
 
 export const DEFAULT_THEME: Theme = "terminal";
@@ -15,6 +15,7 @@ export const THEME_LABEL: Record<Theme, string> = {
   "deep-sea": "deep sea",
   "neon-grid": "neon grid",
   "moss-shrine": "moss shrine",
+  arctic: "arctic",
 };
 
 /** Browser chrome colour (mobile address bar) for each theme's background. */
@@ -25,6 +26,7 @@ export const THEME_COLOR: Record<Theme, string> = {
   "deep-sea": "#040a13",
   "neon-grid": "#07041a",
   "moss-shrine": "#0a120d",
+  arctic: "#edf3f8",
 };
 
 export type ThemeInfo = {
@@ -81,6 +83,13 @@ export const THEME_INFO: Record<Theme, ThemeInfo> = {
     tags: ["forest", "green", "gold", "nature", "serif", "calm"],
     swatch: ["#0a120d", "#a7d06b", "#e4c15e"],
     assets: ["Instrument Serif display font (shared)", "SVG forest backdrop"],
+  },
+  arctic: {
+    description: "Icy blue-white surfaces, crisp slate text, glacier blue.",
+    scheme: "light",
+    tags: ["ice", "snow", "blue", "cool", "clean", "bright"],
+    swatch: ["#edf3f8", "#0c1a28", "#155fa3"],
+    assets: ["Space Grotesk display font (shared)", "SVG ice-peak backdrop"],
   },
 };
 
