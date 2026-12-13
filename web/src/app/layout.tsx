@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, M_PLUS_Rounded_1c } from "next/font/google";
 
 import { getTheme } from "@/lib/server/theme";
-import { THEME_COLOR } from "@/lib/theme";
+import { THEME_COLOR, THEME_INFO } from "@/lib/theme";
 
 import "./globals.css";
 
@@ -31,7 +31,8 @@ export const metadata: Metadata = {
 };
 
 export async function generateViewport(): Promise<Viewport> {
-  return { themeColor: THEME_COLOR[await getTheme()], colorScheme: "dark" };
+  const theme = await getTheme();
+  return { themeColor: THEME_COLOR[theme], colorScheme: THEME_INFO[theme].scheme };
 }
 
 // Every page carries a per-request CSP nonce, so nothing is prerendered.
