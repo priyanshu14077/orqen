@@ -5,6 +5,7 @@ import { useSyncExternalStore, type ComponentType } from "react";
 import { parseTheme, type Theme } from "@/lib/theme";
 
 import { DeepSea } from "./decors/DeepSea";
+import { NeonGrid } from "./decors/NeonGrid";
 import { PaperLantern } from "./decors/PaperLantern";
 import { StudioDusk } from "./decors/StudioDusk";
 import styles from "./ThemeDecor.module.css";
@@ -14,6 +15,7 @@ const DECOR: Partial<Record<Theme, ComponentType>> = {
   "studio-dusk": StudioDusk,
   "paper-lantern": PaperLantern,
   "deep-sea": DeepSea,
+  "neon-grid": NeonGrid,
 };
 
 function subscribe(onChange: () => void) {
