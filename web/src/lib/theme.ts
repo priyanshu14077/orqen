@@ -2,7 +2,7 @@
  * Site themes. The choice lives in a cookie so the server renders `<html data-theme>`
  * on the first byte: no flash of the wrong theme, and no script before paint.
  */
-export const THEMES = ["terminal", "studio-dusk", "paper-lantern"] as const;
+export const THEMES = ["terminal", "studio-dusk", "paper-lantern", "deep-sea"] as const;
 export type Theme = (typeof THEMES)[number];
 
 export const DEFAULT_THEME: Theme = "terminal";
@@ -12,6 +12,7 @@ export const THEME_LABEL: Record<Theme, string> = {
   terminal: "terminal",
   "studio-dusk": "studio dusk",
   "paper-lantern": "paper lantern",
+  "deep-sea": "deep sea",
 };
 
 /** Browser chrome colour (mobile address bar) for each theme's background. */
@@ -19,6 +20,7 @@ export const THEME_COLOR: Record<Theme, string> = {
   terminal: "#0b0c0d",
   "studio-dusk": "#130d22",
   "paper-lantern": "#f4ecdd",
+  "deep-sea": "#040a13",
 };
 
 export type ThemeInfo = {
@@ -54,6 +56,13 @@ export const THEME_INFO: Record<Theme, ThemeInfo> = {
     tags: ["paper", "ink", "warm", "serif", "red", "calm"],
     swatch: ["#f4ecdd", "#1a140e", "#a3301a"],
     assets: ["Instrument Serif display font", "SVG lantern backdrop"],
+  },
+  "deep-sea": {
+    description: "Trench-dark blues lit by bioluminescent cyan and teal.",
+    scheme: "dark",
+    tags: ["ocean", "blue", "cyan", "teal", "glow", "underwater"],
+    swatch: ["#040a13", "#3ad7ee", "#2fe3bf"],
+    assets: ["Space Grotesk display font", "SVG jellyfish backdrop"],
   },
 };
 

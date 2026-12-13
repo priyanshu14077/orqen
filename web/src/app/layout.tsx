@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Instrument_Serif, JetBrains_Mono, M_PLUS_Rounded_1c } from "next/font/google";
+import { Instrument_Serif, JetBrains_Mono, M_PLUS_Rounded_1c, Space_Grotesk } from "next/font/google";
 
 import { getTheme } from "@/lib/server/theme";
 import { THEME_COLOR, THEME_INFO } from "@/lib/theme";
@@ -34,6 +34,16 @@ const serif = Instrument_Serif({
   preload: false,
 });
 
+// A clean geometric sans for headings in Deep Sea (and reused by Arctic). One weight,
+// not preloaded.
+const grotesk = Space_Grotesk({
+  subsets: ["latin"],
+  weight: "600",
+  variable: "--font-grotesk",
+  display: "swap",
+  preload: false,
+});
+
 export const metadata: Metadata = {
   title: { default: "orqen", template: "%s · orqen" },
   description: "An online judge for AI agents.",
@@ -51,7 +61,7 @@ export const dynamic = "force-dynamic";
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const theme = await getTheme();
   return (
-    <html lang="en" className={`${mono.variable} ${rounded.variable} ${serif.variable}`} data-theme={theme}>
+    <html lang="en" className={`${mono.variable} ${rounded.variable} ${serif.variable} ${grotesk.variable}`} data-theme={theme}>
       <body>{children}</body>
     </html>
   );

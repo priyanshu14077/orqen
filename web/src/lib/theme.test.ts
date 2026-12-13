@@ -8,6 +8,8 @@ describe("parseTheme", () => {
     ["terminal", "terminal"],
     ["paper-lantern", "paper-lantern"],
     ["paper-lantern ", "terminal"],
+    ["deep-sea", "deep-sea"],
+    ["deep_sea", "terminal"],
     [undefined, "terminal"],
     [null, "terminal"],
     ["", "terminal"],

@@ -1,0 +1,71 @@
+/*
+ * Deep Sea: near-black ocean blues lit by bioluminescent cyan and teal. Passes send
+ * out ripples, the live log carries a caustic shimmer, the final score pulses like a
+ * jellyfish, and contest accepts leave a trail of bubbles.
+ *
+ * Only tokens and decoration change. Every text colour keeps 4.5:1 on every surface
+ * (src/styles/contrast.test.ts). Every effect is off under prefers-reduced-motion.
+ */
+[data-theme="deep-sea"] {
+  /* Surfaces: the trench, lifting toward the light. */
+  --bg: #040a13;
+  --panel: #091421;
+  --panel-2: #0e1c2c;
+  --surface-raised: #07101b;
+  --hover: #0c1827;
+  --track: #0e1e2f;
+  --track-2: #16293d;
+  --input-bg: #03080f;
+
+  /* Lines */
+  --line: #112338;
+  --line-faint: #0a1624;
+  --line-strong: #1a324e;
+  --input-line: #162f48;
+  --sep: #294966;
+
+  /* Text: pale sea-foam. */
+  --fg-bright: #e8fbff;
+  --fg: #c0e2ea;
+  --fg-prose: #a8cfd8;
+  --fg-dim: #73a4b1;
+  --fg-mute: #76a7b4;
+  --fg-faint: #2c5466;
+  --selection: #0f4352;
+
+  /* Verdicts: glowing under water. */
+  --verdict-pass: #3fe6b2;
+  --verdict-fail: #ff6d84;
+  --verdict-limit: #f3cb52;
+  --verdict-error: #ffa060;
+  --verdict-budget: #d390ff;
+  --verdict-system: #90aabb;
+  --accent: #3ad7ee; /* bioluminescent cyan */
+  --accent-2: #2fe3bf; /* teal */
+
+  --primary-bg: linear-gradient(100deg, #2bd2e6, #31e2b9);
+  --primary-line: #3ad7ee;
+  --primary-hover: linear-gradient(100deg, #61e0f0, #66edcb);
+  --primary-fg: #02121a;
+
+  --font-display: var(--font-grotesk), var(--font-mono);
+  --glow: 0 0 18px rgb(58 215 238 / 0.4);
+
+  color-scheme: dark;
+}
+
+[data-theme="deep-sea"] h1,
+[data-theme="deep-sea"] h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+[data-theme="deep-sea"] h1 {
+  text-shadow: 0 0 22px rgb(58 215 238 / 0.25);
+}
+
+[data-theme="deep-sea"] a:focus-visible,
+[data-theme="deep-sea"] button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
