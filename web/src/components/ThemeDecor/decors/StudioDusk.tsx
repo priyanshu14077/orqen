@@ -37,7 +37,7 @@ export function StudioDusk() {
           </mask>
         </defs>
         {/* Faint enough that dim text over it keeps 4.5:1. */}
-        <circle cx="1180" cy="330" r="190" fill="url(#dusk-sun)" mask="url(#dusk-sun-cuts)" opacity="0.22" />
+        <circle cx="1180" cy="330" r="190" fill="url(#dusk-sun)" mask="url(#dusk-sun-cuts)" opacity="0.12" />
         <path
           d="M0 330 C 180 270, 320 300, 470 280 S 760 230, 900 285 S 1180 300, 1320 262 S 1520 250, 1600 275 V420 H0 Z"
           fill="#24163a"
