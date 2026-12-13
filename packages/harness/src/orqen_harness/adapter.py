@@ -14,6 +14,11 @@ class ToolSpec(BaseModel):
     name: str
     description: str
     input_schema: dict[str, Any]
+    # The problem's data for this tool (orqen_harness.tools). Never sent to the model.
+    config: dict[str, Any] = {}
+
+    def for_model(self) -> dict[str, Any]:
+        return self.model_dump(exclude={"config"})
 
 
 class ToolCall(BaseModel):
