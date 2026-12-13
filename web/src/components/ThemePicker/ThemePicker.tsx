@@ -198,10 +198,14 @@ export function ThemePicker({ initial }: { initial: Theme }) {
                   key={t}
                   id={optionId(t)}
                   role="option"
-                  aria-selected={t === saved}
+                  // The combobox pattern: the active option is the selected one. The saved
+                  // theme is marked by its visible "current" tag instead.
+                  aria-selected={i === active}
                   data-active={i === active || undefined}
                   className={styles.option}
-                  onMouseEnter={() => i !== active && moveTo(i)}
+                  // Move, not enter: scrolling the list under a still pointer (arrow keys)
+                  // fires mouseenter and would steal the active option.
+                  onPointerMove={() => i !== active && moveTo(i)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(t)}
                 >

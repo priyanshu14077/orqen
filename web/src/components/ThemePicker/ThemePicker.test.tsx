@@ -41,7 +41,7 @@ describe("ThemePicker", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("opens with the search box focused, every theme listed and the saved one selected", async () => {
+  it("opens with the search box focused, every theme listed and the saved one active", async () => {
     const { user, trigger } = setup("arctic");
     await user.click(trigger);
     const box = screen.getByRole("combobox");
@@ -52,6 +52,7 @@ describe("ThemePicker", () => {
     expect(selected).toHaveLength(1);
     expect(selected[0].id).toBe(activeOption()?.id);
     expect(within(selected[0]).getByText("arctic")).toBeTruthy();
+    expect(within(selected[0]).getByText("current")).toBeTruthy();
     expect(box.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
   });
 
@@ -94,11 +95,23 @@ describe("ThemePicker", () => {
     await user.keyboard("{ArrowDown}");
     expect(activeOption()?.textContent).toContain("studio dusk");
     expect(html().dataset.theme).toBe("studio-dusk");
+    // Selection follows the active option, and only the active one is selected.
+    expect(options().filter((o) => o.getAttribute("aria-selected") === "true")).toEqual([activeOption()]);
 
     await user.keyboard("{ArrowUp}{ArrowUp}");
     expect(activeOption()?.textContent).toContain("ember forge");
     expect(html().dataset.theme).toBe("ember-forge");
     expect(document.cookie).not.toContain("orqen-theme=");
+  });
+
+  it("jumps to the first and last option with Home and End", async () => {
+    const { user, trigger } = setup("deep-sea");
+    await user.click(trigger);
+    await user.keyboard("{End}");
+    expect(activeOption()?.textContent).toContain("ember forge");
+    await user.keyboard("{Home}");
+    expect(activeOption()?.textContent).toContain("terminal");
+    expect(html().dataset.theme).toBe("terminal");
   });
 
   it("previews on hover", async () => {
