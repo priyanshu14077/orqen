@@ -77,3 +77,159 @@
   outline-offset: 2px;
   box-shadow: 0 0 8px rgb(52 231 255 / 0.5);
 }
+
+/* PASS: a neon cross flares and fades. */
+[data-theme="neon-grid"] [data-verdict][data-landed] {
+  position: relative;
+  display: inline-block;
+}
+[data-theme="neon-grid"] [data-verdict="PASS"][data-landed]::before,
+[data-theme="neon-grid"] [data-verdict="PASS"][data-landed]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  translate: -50% -50%;
+  background: var(--verdict-pass);
+  box-shadow: 0 0 8px var(--verdict-pass);
+}
+[data-theme="neon-grid"] [data-verdict="PASS"][data-landed]::before {
+  width: 140%;
+  height: 1px;
+  animation: grid-flare-x 650ms var(--ease-out) forwards;
+}
+[data-theme="neon-grid"] [data-verdict="PASS"][data-landed]::after {
+  width: 1px;
+  height: 260%;
+  animation: grid-flare-y 650ms var(--ease-out) forwards;
+}
+@keyframes grid-flare-x {
+  from {
+    opacity: 1;
+    scale: 0 1;
+  }
+  to {
+    opacity: 0;
+    scale: 1.6 1;
+  }
+}
+@keyframes grid-flare-y {
+  from {
+    opacity: 1;
+    scale: 1 0;
+  }
+  to {
+    opacity: 0;
+    scale: 1 1.4;
+  }
+}
+
+/* FAIL: a short RGB-split glitch. */
+[data-theme="neon-grid"] [data-verdict="FAIL"][data-landed] {
+  animation: grid-glitch 360ms steps(1);
+}
+@keyframes grid-glitch {
+  0% {
+    translate: 2px 0;
+    text-shadow: -2px 0 #34e7ff, 2px 0 #ff4fd8;
+  }
+  25% {
+    translate: -2px 0;
+    text-shadow: 2px 0 #34e7ff, -2px 0 #ff4fd8;
+  }
+  50% {
+    translate: 1px 0;
+    text-shadow: -1px 0 #34e7ff, 1px 0 #ff4fd8;
+  }
+  75%,
+  100% {
+    translate: 0;
+    text-shadow: none;
+  }
+}
+
+/* The live log: a scanline band rolls down the screen. */
+[data-theme="neon-grid"] [data-live="true"] {
+  overflow: clip;
+}
+[data-theme="neon-grid"] [data-live="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent 40%, rgb(52 231 255 / 0.06) 48%, rgb(255 79 216 / 0.07) 52%, transparent 60%);
+  animation: grid-scan 2.8s linear infinite;
+}
+@keyframes grid-scan {
+  from {
+    translate: 0 -100%;
+  }
+  to {
+    translate: 0 100%;
+  }
+}
+
+/* The final score flickers on like a sign. */
+[data-theme="neon-grid"] [data-final] {
+  font-family: var(--font-display);
+  text-shadow: var(--glow);
+  animation: grid-flicker 900ms steps(1);
+}
+[data-theme="neon-grid"] [data-final="pass"] {
+  text-shadow: 0 0 12px rgb(73 255 184 / 0.6);
+}
+@keyframes grid-flicker {
+  0%,
+  20%,
+  40% {
+    opacity: 0.25;
+  }
+  10%,
+  30%,
+  50%,
+  100% {
+    opacity: 1;
+  }
+}
+
+/* A contest accept: two laser streaks cross the cell. */
+[data-theme="neon-grid"] [data-flash="true"] {
+  position: relative;
+  overflow: hidden;
+}
+[data-theme="neon-grid"] [data-flash="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(transparent 35%, rgb(255 79 216 / 0.6) 35% 40%, transparent 40%),
+    linear-gradient(transparent 62%, rgb(52 231 255 / 0.55) 62% 66%, transparent 66%);
+  animation: grid-laser 700ms var(--ease-out) forwards;
+}
+@keyframes grid-laser {
+  from {
+    opacity: 1;
+    translate: -100% 0;
+  }
+  to {
+    opacity: 0;
+    translate: 100% 0;
+  }
+}
+
+/* The brand mark: a split magenta and cyan tube. */
+[data-theme="neon-grid"] [data-brand-mark] {
+  background: linear-gradient(180deg, #ff4fd8 50%, #34e7ff 50%);
+  box-shadow: var(--glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="neon-grid"] [data-live="true"]::after,
+  [data-theme="neon-grid"] [data-flash="true"]::after,
+  [data-theme="neon-grid"] [data-verdict][data-landed]::before,
+  [data-theme="neon-grid"] [data-verdict][data-landed]::after {
+    display: none;
+  }
+}
