@@ -52,6 +52,8 @@ export async function gateway<T>(path: string, init: RequestInit = {}): Promise<
         Authorization: `Bearer ${session.accessToken}`,
         Accept: "application/json",
       },
+    }).catch(() => {
+      throw new GatewayError(502, "gateway unreachable");
     });
 
   let resp = await call();

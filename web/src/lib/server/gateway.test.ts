@@ -52,4 +52,10 @@ describe("gateway()", () => {
     await expect(gateway("/v1/me")).rejects.toEqual(new GatewayError(403, NO_ACCOUNT));
     expect(calls()).toHaveLength(2);
   });
+
+  it("maps unreachable gateway fetch failures to GatewayError(502)", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+
+    await expect(gateway("/v1/problems")).rejects.toEqual(new GatewayError(502, "gateway unreachable"));
+  });
 });
