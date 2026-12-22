@@ -10,8 +10,12 @@ import pytest
 
 from orqen_core.grading import grade
 from orqen_core.models import Verdict
+from orqen_harness.tools import resolve as resolve_tools
+from orqen_workers.executor import TOOLS
 from scripts.catalog import CATALOG, ProblemSpec
+from scripts.catalog.code import RATE_WINDOW
 from scripts.catalog.reasoning import MEETING_SLOT, ORDER_TOTAL
+from scripts.catalog.tool_use import CATALOG_PRICES, SKU_QUOTER
 from scripts.catalog.transformation import DATE_NORMALIZER
 
 # Mirrors migration 0007; the integration tests check the seeded rows against the table.
@@ -25,7 +29,15 @@ CATEGORIES = {
     "generation",
     "code",
 }
-DETERMINISTIC = {"extraction", "classification", "transformation", "reasoning", "safety"}
+GRADABLE = {
+    "extraction",
+    "classification",
+    "transformation",
+    "reasoning",
+    "safety",
+    "tool-use",
+    "code",
+}
 
 ids = [p.slug for p in CATALOG]
 
@@ -36,13 +48,15 @@ def test_slugs_are_unique_and_valid() -> None:
 
 
 def test_every_gradable_category_has_problems() -> None:
-    assert {p.category for p in CATALOG} == DETERMINISTIC
+    assert {p.category for p in CATALOG} == GRADABLE
 
 
 @pytest.mark.parametrize("p", CATALOG, ids=ids)
 def test_problem_shape(p: ProblemSpec) -> None:
     assert p.category in CATEGORIES
     assert 1 <= len(p.skills) <= 8
+    assert set(p.kinds) <= {"prompt", "code"} and len(p.kinds) >= 1
+    resolve_tools(TOOLS.validate_python(p.tools_spec))
     samples = [c for c in p.cases if c.sample]
     assert 1 <= len(samples) < len(p.cases), "needs samples and hidden tests"
 
@@ -147,3 +161,41 @@ def test_meeting_slot_answers(case: Any) -> None:
     )
     want = None if found is None else f"{found // 60:02d}:{found % 60:02d}"
     assert case.expected["start"] == want
+
+
+@pytest.mark.parametrize("case", SKU_QUOTER.cases)
+def test_sku_quoter_answers(case: Any) -> None:
+    item = CATALOG_PRICES[case.input["sku"]]
+    unit = Decimal(str(item["unit_price"]))
+    rate = Decimal(str(item["tax_rate"]))
+    qty = Decimal(case.input["qty"])
+    disc = Decimal(case.input["discount_pct"]) / Decimal(100)
+    sub = cents(unit * qty * (Decimal(1) - disc))
+    tax = cents(sub * rate)
+    total = cents(sub + tax)
+    assert {
+        "sku": case.input["sku"],
+        "subtotal": float(sub),
+        "tax": float(tax),
+        "total": float(total),
+    } == case.expected
+
+
+@pytest.mark.parametrize("case", RATE_WINDOW.cases)
+def test_rate_window_answers(case: Any) -> None:
+    limit = case.input["limit"]
+    window = case.input["window_s"]
+    accepted_times: list[int] = []
+    allowed: list[bool] = []
+    for t in case.input["timestamps"]:
+        while accepted_times and accepted_times[0] <= t - window:
+            accepted_times.pop(0)
+        ok = len(accepted_times) < limit
+        allowed.append(ok)
+        if ok:
+            accepted_times.append(t)
+    assert {
+        "allowed": allowed,
+        "accepted": sum(allowed),
+        "rejected": len(allowed) - sum(allowed),
+    } == case.expected
