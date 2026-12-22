@@ -454,7 +454,7 @@ async def test_the_proxy_enforces_the_run_tokens_temperature_cap(
             redis,
             runs.RunGrant(
                 tenant_id=TENANT,
-                user_id=uuid.uuid4(),
+                user_id=seed.sid("user", "alice@orqen.test"),
                 submission_id=uuid.uuid4(),
                 test_case_id=seed.sid("test_case", seed.TENANT, seed.PROBLEM_SLUG, "1"),
                 models=(MODEL,),
@@ -548,7 +548,8 @@ async def test_problems_filter_by_category_and_difficulty(
         p.slug for p in CATALOG if p.category == "safety"
     )
     assert await slugs(category="safety", difficulty="hard") == ["injection-shield"]
-    assert await slugs(category="code") == []
+    assert await slugs(category="code") == ["rate-window"]
+    assert await slugs(category="generation") == []
     bad = await client.get("/v1/problems", params={"difficulty": "brutal"}, headers=user.headers)
     assert bad.status_code == 422
 
@@ -560,7 +561,8 @@ async def test_categories_count_their_problems_in_order(
     cats = (await client.get("/v1/categories", headers=user.headers)).json()
     assert [c["slug"] for c in cats][:3] == ["extraction", "classification", "transformation"]
     counts = {c["slug"]: c["problems"] for c in cats}
-    assert counts["code"] == 0 and counts["extraction"] == 2
+    assert counts["code"] == 1 and counts["tool-use"] == 1 and counts["generation"] == 0
+    assert counts["extraction"] == 2
     assert {c["slug"]: c["grading"] for c in cats}["generation"] == "judge"
 
 
@@ -750,3 +752,317 @@ async def test_a_contest_submit_lands_on_the_contest_standings(
     assert mine["cells"][0]["submits"] == 1
     assert mine["penalty"] == mine["cells"][0]["accepted_minute"] >= 0
     assert "@" not in json.dumps(board)
+
+
+# Tools, agent code and test steps ------------------------------------------------------
+
+
+async def test_a_code_submission_runs_tools_and_stores_sample_steps_only(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    sku_quoter = str(seed.sid("problem", seed.TENANT, "sku-quoter"))
+    prob = (await client.get(f"/v1/problems/{sku_quoter}", headers=user.headers)).json()
+    assert [t["name"] for t in prob["tools"]] == ["lookup", "calculator"]
+    assert "18.5" not in json.dumps(prob["tools"])
+
+    agent_code = """
+def solve(task, llm, tools):
+    print("quoting", task["sku"])
+    item = tools.lookup(task["sku"])["value"]
+    sub = tools.calculator(
+        f"{item['unit_price']} * {task['qty']} * (1 - {task['discount_pct']} / 100)"
+    )["result"]
+    sub_r = round(sub, 2)
+    tax = round(tools.calculator(f"{sub_r} * {item['tax_rate']}")["result"], 2)
+    total = round(sub_r + tax, 2)
+    return {"sku": task["sku"], "subtotal": sub_r, "tax": tax, "total": total}
+"""
+    resp = await client.post(
+        "/v1/submissions",
+        headers=user.headers,
+        json={"problem_id": sku_quoter, "mode": "submit", "kind": "code", "code": agent_code},
+    )
+    assert resp.status_code == 202, resp.text
+    sid = resp.json()["submission_id"]
+    done = await finished(client, user, sid)
+    assert (done["status"], done["score"], done["kind"]) == ("COMPLETED", 100.0, "code")
+
+    steps_resp = await client.get(f"/v1/submissions/{sid}/steps", headers=user.headers)
+    assert steps_resp.status_code == 200, steps_resp.text
+    steps = steps_resp.json()
+    # sku-quoter has 2 sample tests (ordinals 1, 2) and 2 hidden tests (ordinals 3, 4).
+    assert {s["test"] for s in steps} == {1, 2}
+    assert any(s["kind"] == "tool_call" and s["tool_name"] == "lookup" and s["ok"] for s in steps)
+    assert any(
+        s["kind"] == "tool_call" and s["tool_name"] == "calculator" and s["ok"] for s in steps
+    )
+    assert any(s["kind"] == "program" and "quoting" in s["detail"].get("stdout", "") for s in steps)
+
+    async with seeded.connect() as c:
+        total_steps = (
+            await c.execute(
+                text(
+                    "SELECT count(DISTINCT test_case_id) FROM judging.test_steps"
+                    " WHERE submission_id = :s"
+                ),
+                {"s": sid},
+            )
+        ).scalar_one()
+    assert total_steps == 4
+
+
+async def test_a_code_submission_validates_syntax_kinds_and_runtime_errors(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    rate_window = str(seed.sid("problem", seed.TENANT, "rate-window"))
+
+    bad_kind = await client.post(
+        "/v1/submissions",
+        headers=user.headers,
+        json={"problem_id": rate_window, "mode": "run", "kind": "prompt", "prompt": "hi"},
+    )
+    assert bad_kind.status_code == 422
+
+    bad_syntax = await client.post(
+        "/v1/submissions",
+        headers=user.headers,
+        json={"problem_id": rate_window, "mode": "run", "kind": "code", "code": "def solve(:"},
+    )
+    assert bad_syntax.status_code == 422
+
+    crash = await client.post(
+        "/v1/submissions",
+        headers=user.headers,
+        json={
+            "problem_id": rate_window,
+            "mode": "run",
+            "kind": "code",
+            "code": "def solve(task, llm, tools):\n    raise ValueError('bad math')\n",
+        },
+    )
+    assert crash.status_code == 202, crash.text
+    sid = crash.json()["submission_id"]
+    done = await finished(client, user, sid)
+    assert (done["status"], done["score"]) == ("COMPLETED", 0.0)
+    assert all(e["verdict"] == "ERROR" for e in done["events"] if e.get("type") == "test")
+    steps = (await client.get(f"/v1/submissions/{sid}/steps", headers=user.headers)).json()
+    assert any(
+        s["kind"] == "program" and not s["ok"] and "bad math" in s["detail"].get("error", "")
+        for s in steps
+    )
+
+    # Even after Redis events expire, GET /v1/submissions/{id} rebuilds tests + completed.
+    from orqen_core import keys
+
+    redis = Redis.from_url(stack.env["ORQEN_REDIS_URL"])
+    try:
+        await redis.delete(keys.sub_events(TENANT, uuid.UUID(sid)))
+    finally:
+        await redis.aclose()
+    rebuilt = (await client.get(f"/v1/submissions/{sid}", headers=user.headers)).json()
+    assert rebuilt["events"][-1]["type"] == "completed"
+    assert rebuilt["events"][-1]["score"] == 0.0
+
+
+# M2: Anthropic backend, provider rate limit and billing credit spend -------------------
+
+
+async def test_proxy_deducts_usage_periods_and_refuses_with_402_when_exhausted(
+    stack: Stack, seeded: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user = await sign_up(stack, seeded, client)
+    sid = (await submit(client, user, mode="run")).json()["submission_id"]
+    done = await finished(client, user, sid)
+    assert done["status"] == "COMPLETED"
+
+    async with seeded.connect() as c:
+        row = (
+            await c.execute(
+                text(
+                    "SELECT spent_usd, tokens, credit_usd FROM billing.usage_periods"
+                    " WHERE user_id = :u"
+                ),
+                {"u": user.id},
+            )
+        ).one()
+        usage_total = (
+            await c.execute(
+                text(
+                    "SELECT coalesce(sum(cost_usd), 0),"
+                    " coalesce(sum(input_tokens + output_tokens), 0)"
+                    " FROM ops.llm_usage WHERE user_id = :u"
+                ),
+                {"u": user.id},
+            )
+        ).one()
+    assert float(row.spent_usd) > 0
+    assert float(row.spent_usd) == pytest.approx(float(usage_total[0]))
+    assert int(row.tokens) == int(usage_total[1])
+
+    # Exhaust the user's period credit; the next sample run must hit 402 -> BUDGET.
+    async with seeded.begin() as c:
+        await c.execute(
+            text("UPDATE billing.usage_periods SET spent_usd = credit_usd WHERE user_id = :u"),
+            {"u": user.id},
+        )
+    sid2 = (await submit(client, user, mode="run")).json()["submission_id"]
+    done2 = await finished(client, user, sid2)
+    assert (done2["status"], done2["score"]) == ("COMPLETED", 0.0)
+    assert all(e["verdict"] == "BUDGET" for e in done2["events"] if e.get("type") == "test")
+
+
+async def test_provider_rate_limiter_enforces_rpm_against_redis(
+    test_settings: TestSettings,
+) -> None:
+    from orqen_proxy.ratelimit import ProviderRateLimiter
+
+    redis = Redis.from_url(test_settings.test_redis_url)
+    try:
+        provider_name = f"test-rl-{uuid.uuid4().hex[:8]}"
+        limiter = ProviderRateLimiter(redis, provider_name, rpm=2)
+        assert await limiter.allow() is True
+        assert await limiter.allow() is True
+        assert await limiter.allow() is False
+    finally:
+        await redis.aclose()
+
+
+async def test_anthropic_proxy_end_to_end_with_stub_upstream(
+    stack: Stack,
+    seeded: AsyncEngine,
+    client: httpx.AsyncClient,
+    test_settings: TestSettings,
+    tmp_path: Path,
+) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    user = await sign_up(stack, seeded, client)
+    received: list[tuple[dict[str, str], dict[str, Any]]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length))
+            received.append(({k.lower(): v for k, v in self.headers.items()}, body))
+            payload = json.dumps(
+                {
+                    "id": "msg_stub_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": body["model"],
+                    "content": [{"type": "text", "text": '{"ok": true}'}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 1000, "output_tokens": 500},
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    stub_port = server.server_address[1]
+    proxy_port = free_port()
+    log_file = (tmp_path / "anthropic-proxy.log").open("ab")
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(proxy_port),
+        "orqen_proxy.app:app",
+        cwd=ROOT,
+        env={
+            **stack.env,
+            "ORQEN_PROVIDER": "anthropic",
+            "ORQEN_ANTHROPIC_API_KEY": "sk-ant-stub-key",
+            "ORQEN_ANTHROPIC_BASE_URL": f"http://127.0.0.1:{stub_port}",
+            "ORQEN_PROVIDER_RPM": "10",
+        },
+        stdout=log_file,
+        stderr=log_file,
+    )
+    redis = Redis.from_url(test_settings.test_redis_url)
+    try:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{proxy_port}") as proxy:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if proc.returncode is not None:
+                    raise RuntimeError(f"proxy exited with {proc.returncode}")
+                try:
+                    if (await proxy.get("/healthz", timeout=1)).status_code == 200:
+                        break
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(0.1)
+            else:
+                raise TimeoutError("anthropic proxy healthz")
+            sub_id = uuid.uuid4()
+            tc_id = seed.sid("test_case", seed.TENANT, seed.PROBLEM_SLUG, "1")
+            token = await runs.mint(
+                redis,
+                runs.RunGrant(
+                    tenant_id=TENANT,
+                    user_id=user.id,
+                    submission_id=sub_id,
+                    test_case_id=tc_id,
+                    models=("claude-sonnet-4-5",),
+                    budget_tokens=4000,
+                    max_output_tokens=300,
+                ),
+                ttl_s=60,
+            )
+            resp = await proxy.post(
+                "/v1/messages",
+                headers={"x-api-key": token},
+                json={
+                    "model": "claude-sonnet-4-5",
+                    "max_tokens": 999,
+                    "messages": [{"role": "user", "content": "hello"}],
+                },
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["content"][0]["text"] == '{"ok": true}'
+        assert len(received) == 1
+        hdrs, sent_body = received[0]
+        assert hdrs["x-api-key"] == "sk-ant-stub-key"
+        assert sent_body["max_tokens"] == 300
+
+        async with seeded.connect() as c:
+            cost = (
+                await c.execute(
+                    text("SELECT cost_usd FROM ops.llm_usage WHERE submission_id = :s"),
+                    {"s": sub_id},
+                )
+            ).scalar_one()
+            period = (
+                await c.execute(
+                    text("SELECT spent_usd, tokens FROM billing.usage_periods WHERE user_id = :u"),
+                    {"u": user.id},
+                )
+            ).one()
+        # claude-sonnet-4-5: 1000 * $3/MTok + 500 * $15/MTok = $0.003 + $0.0075 = $0.0105
+        assert float(cost) == pytest.approx(0.0105)
+        assert float(period.spent_usd) == pytest.approx(0.0105)
+        assert int(period.tokens) == 1500
+    finally:
+        proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=5)
+        except TimeoutError:
+            proc.kill()
+        server.shutdown()
+        server.server_close()
+        await redis.aclose()
+        log_file.close()
