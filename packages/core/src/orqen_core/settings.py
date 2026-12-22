@@ -26,9 +26,12 @@ class Settings(BaseSettings):
 
     # Only the proxy reads this. Nothing that runs in the sandbox may ever see it.
     anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: str = "https://api.anthropic.com"
     # Which backend the proxy forwards to. `fake` answers every test with its
     # expected output, so the whole pipeline runs without a provider key.
     provider: Literal["fake", "anthropic"] = "fake"
+    # Requests per minute allowed to external providers across all executors (0 disables).
+    provider_rpm: int = 50
     # Where the harness reaches the proxy when it runs as a host process.
     proxy_url: str = "http://localhost:8080"
 
