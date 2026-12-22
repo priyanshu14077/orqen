@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from orqen_core import runs, streams
 from orqen_core.db import DbRole, tenant_tx
 from orqen_core.logging import get_logger
-from orqen_core.models import GradingMsg, SubmissionStatus, TestCaseMsg, Verdict
+from orqen_core.models import GradingMsg, SubmissionKind, SubmissionStatus, TestCaseMsg, Verdict
 from orqen_core.runs import RunGrant
 from orqen_core.settings import Settings
 from orqen_harness.adapter import ToolSpec
@@ -145,9 +145,10 @@ class Executor:
                 await c.execute(
                     text(
                         """
-                        SELECT s.status, s.user_id, s.payload, p.models_allowed, p.max_steps,
-                               p.token_budget_per_test, p.time_limit_ms, p.max_temperature,
-                               p.max_output_tokens, p.tools_spec, p.mem_limit_mb, tc.input,
+                        SELECT s.status, s.user_id, s.kind, s.payload, p.models_allowed,
+                               p.max_steps, p.token_budget_per_test, p.time_limit_ms,
+                               p.max_temperature, p.max_output_tokens, p.tools_spec,
+                               p.mem_limit_mb, tc.input,
                                tc.ordinal, tc.is_sample,
                                EXISTS (SELECT FROM judging.test_results r
                                        WHERE r.submission_id = s.id
@@ -181,11 +182,14 @@ class Executor:
         )
         timeout_s = row.time_limit_ms / 1000
         token = await runs.mint(self.redis, grant, ttl_s=int(timeout_s) + TOKEN_GRACE_S)
+        kind = SubmissionKind(row.kind)
         task = Task(
             proxy_url=self.runner.proxy_url,
             run_token=token,
             model=pick_model(row.payload, row.models_allowed),
-            system=row.payload.get("prompt", ""),
+            kind="code" if kind is SubmissionKind.CODE else "prompt",
+            system=row.payload.get("prompt", "") if kind is SubmissionKind.PROMPT else "",
+            code=row.payload.get("code") if kind is SubmissionKind.CODE else None,
             input=row.input,
             max_steps=row.max_steps,
             max_tokens=row.max_output_tokens,
@@ -245,6 +249,7 @@ class Executor:
             queue_wait_ms=waited,
             tokens=(result.usage.input_tokens + result.usage.output_tokens) if result else 0,
             steps=result.steps if result else 0,
+            trace=[s.model_dump() for s in result.trace] if result else [],
         )
         await self.redis.xadd(streams.GRADING.name, graded.to_fields())  # type: ignore[arg-type]
         log.info(
