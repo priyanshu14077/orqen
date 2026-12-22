@@ -30,11 +30,11 @@ type Draft = { prompt: string; code: string; model: string; temperature: number 
 const STARTER: Pick<Draft, "prompt" | "code"> = {
   prompt:
     "# system prompt\nEach message is one task input, as JSON.\nFollow the task statement exactly.\n\nReply with only the JSON object the statement asks for:\nno prose and no code fence.\n",
-  code: 'from orqen import Agent\n\nagent = Agent(model="claude-haiku-4-5", temperature=0.0)\n\ndef solve(task):\n    return agent.run(task)\n',
+  code: 'import json\n\n\ndef solve(task, llm, tools):\n    reply = llm.chat(\n        json.dumps(task),\n        system="Reply with valid JSON matching the problem statement.",\n    )\n    return reply\n',
 };
 
 const REFUSAL: Record<number, [string, string]> = {
-  402: ["402", "your plan has no submissions left: the free trial includes one"],
+  402: ["402", "plan limit or credit reached"],
   429: ["429", "rate limit reached"],
   403: ["403", "your account isn't set up yet; sign out and in again"],
   404: ["404", "this problem isn't open for submissions; a problem in a running contest takes submits from its contest page"],
@@ -49,7 +49,7 @@ type Props = { problem: Problem; leaderboard: Standing[]; contest?: ContestEntry
 export function SubmitView({ problem, leaderboard, contest = null }: Props) {
   const router = useRouter();
   const key = `orqen:draft:${problem.problem_id}`;
-  const [mode, setMode] = useState<Mode>("prompt");
+  const [mode, setMode] = useState<Mode>(() => (problem.kinds.includes("prompt") ? "prompt" : "code"));
   const { models, max_temperature: maxTemperature } = problem.limits;
   const [draft, setDraft] = useState<Draft>({ ...STARTER, model: models[0], temperature: 0 });
   const [busy, setBusy] = useState<"run" | "submit" | null>(null);
@@ -58,9 +58,11 @@ export function SubmitView({ problem, leaderboard, contest = null }: Props) {
   const [progress, setProgress] = useState(0);
   const leftRef = useRef<HTMLDivElement>(null);
   const idem = useRef<string | null>(null);
+  const hydrated = useRef(false);
 
   // Restore, then autosave the draft locally (the server has no drafts yet).
   useEffect(() => {
+    hydrated.current = true;
     const saved = local.get<Draft>(key);
     if (!saved) return;
     // The problem's limits may have changed since the draft was saved.
@@ -74,6 +76,7 @@ export function SubmitView({ problem, leaderboard, contest = null }: Props) {
     setDraft((d) => ({ ...d, ...restored }));
   }, [key, models, maxTemperature]);
   useEffect(() => {
+    if (!hydrated.current) return;
     const t = setTimeout(() => local.set(key, draft), 400);
     idem.current = null; // an edited draft is a new submission
     return () => clearTimeout(t);
@@ -81,18 +84,19 @@ export function SubmitView({ problem, leaderboard, contest = null }: Props) {
 
   const text = draft[mode];
   const lines = text.split("\n").length;
+  const kindAllowed = problem.kinds.includes(mode);
 
   const send = useCallback(
     async (kind: "run" | "submit") => {
-      if (busy || mode !== "prompt" || !draft.prompt.trim()) return;
+      if (busy || !kindAllowed || !draft[mode].trim()) return;
       setBusy(kind);
       setError(null);
       idem.current ??= crypto.randomUUID();
       const body: SubmissionIn = {
         problem_id: problem.problem_id,
         mode: kind,
-        kind: "prompt",
-        prompt: draft.prompt,
+        kind: mode,
+        ...(mode === "code" ? { code: draft.code } : { prompt: draft.prompt }),
         model: draft.model,
         temperature: draft.temperature,
         // Only a running contest takes submits; after it ends the problem is practice again.
@@ -116,7 +120,7 @@ export function SubmitView({ problem, leaderboard, contest = null }: Props) {
       if (snap.ok) setRun(snap.data);
       setBusy(null);
     },
-    [busy, mode, draft, problem.problem_id, contest, router],
+    [busy, kindAllowed, mode, draft, problem.problem_id, contest, router],
   );
 
   return (
@@ -170,6 +174,21 @@ export function SubmitView({ problem, leaderboard, contest = null }: Props) {
               Exceeding the token budget ends the test with <span style={{ color: "var(--verdict-budget)" }}>BUDGET</span>.
             </p>
           </Reveal>
+          {problem.tools && problem.tools.length > 0 && (
+            <Reveal as="section">
+              <SectionHeading>Tools</SectionHeading>
+              <div className={styles.box}>
+                {problem.tools.map((t) => (
+                  <div key={t.name}>
+                    <div className={styles.boxHead}>
+                      <span>{t.name}</span>
+                    </div>
+                    <pre className={styles.pre}>{t.description}</pre>
+                  </div>
+                ))}
+              </div>
+            </Reveal>
+          )}
           {problem.samples.map((s, i) => (
             <Reveal as="section" key={s.ordinal} delayMs={i * 40}>
               <SectionHeading>Sample {s.ordinal}</SectionHeading>
@@ -209,8 +228,8 @@ export function SubmitView({ problem, leaderboard, contest = null }: Props) {
             value={mode}
             onChange={setMode}
             options={[
-              { value: "prompt", label: "prompt" },
-              { value: "code", label: "code" },
+              { value: "prompt", label: "prompt", disabled: !problem.kinds.includes("prompt") },
+              { value: "code", label: "code", disabled: !problem.kinds.includes("code") },
             ]}
           />
           <span className={styles.dim}>{mode === "prompt" ? "system.md" : "agent.py"}</span>
@@ -253,11 +272,11 @@ export function SubmitView({ problem, leaderboard, contest = null }: Props) {
             onSubmit={() => void send("submit")}
           />
         </div>
-        {(error || mode === "code") && (
+        {(error || !kindAllowed) && (
           <div className={styles.notices}>
-            {mode === "code" && (
-              <Notice tone="warn" tag="M3">
-                agent code runs in the sandbox, which isn&apos;t live yet. Your draft is saved; submit a prompt for now.
+            {!kindAllowed && (
+              <Notice tone="warn" tag="kind">
+                this problem accepts {problem.kinds.join(" / ")} submissions only. Switch the editor tab above.
               </Notice>
             )}
             {error && (
@@ -274,10 +293,10 @@ export function SubmitView({ problem, leaderboard, contest = null }: Props) {
           </span>
           <span className={styles.fill} />
           <Kbd>ctrl+⏎ submit</Kbd>
-          <Button variant="outline" size="md" onClick={() => void send("run")} disabled={busy !== null || mode !== "prompt"}>
+          <Button variant="outline" size="md" onClick={() => void send("run")} disabled={busy !== null || !kindAllowed}>
             {busy === "run" ? "Running…" : "Run samples"}
           </Button>
-          <Button variant="primary" size="md" onClick={() => void send("submit")} disabled={busy !== null || mode !== "prompt"}>
+          <Button variant="primary" size="md" onClick={() => void send("submit")} disabled={busy !== null || !kindAllowed}>
             {busy === "submit" ? "Submitting…" : "Submit"}
           </Button>
         </div>

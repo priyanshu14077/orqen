@@ -3,7 +3,7 @@
 import Link from "next/link";
 
 import { Spinner, VerdictLabel } from "@/components";
-import { latestByTest } from "@/features/judge/reducer";
+import { isTerminal, latestByTest } from "@/features/judge/reducer";
 import { useSubmissionStream } from "@/features/judge/useSubmissionStream";
 import type { Snapshot } from "@/lib/api/types";
 import { int, seconds } from "@/lib/format";
@@ -15,7 +15,9 @@ export function SampleRun({ snapshot }: { snapshot: Snapshot }) {
   const state = useSubmissionStream(snapshot);
   const latest = [...latestByTest(state.events).values()].sort((a, b) => a.test - b.test);
   const total = state.total ?? 0;
-  const pending = Math.max(0, total - latest.length);
+  const doneTests = new Set(latest.map((t) => t.test));
+  const missing = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !doneTests.has(n));
+  const terminal = isTerminal(state.status);
   return (
     <div className={styles.samples} aria-live="polite">
       {latest.map((t) => (
@@ -27,9 +29,9 @@ export function SampleRun({ snapshot }: { snapshot: Snapshot }) {
           <span>{seconds(t.latency_ms)}</span>
         </div>
       ))}
-      {Array.from({ length: pending }, (_, i) => (
-        <div key={`p${i}`} className={styles.sampleRow}>
-          <span className={styles.dim}>sample {latest.length + i + 1}</span>
+      {missing.map((n) => (
+        <div key={`p${n}`} className={styles.sampleRow}>
+          <span className={styles.dim}>sample {n}</span>
           <VerdictLabel verdict={null} />
           <span>…</span>
           <span>…</span>
@@ -38,7 +40,7 @@ export function SampleRun({ snapshot }: { snapshot: Snapshot }) {
       ))}
       {total === 0 && (
         <div className={styles.dim}>
-          <Spinner /> {state.status.toLowerCase()}
+          {!terminal && <Spinner />} {state.status.toLowerCase()}
         </div>
       )}
       <div className={styles.dim}>
