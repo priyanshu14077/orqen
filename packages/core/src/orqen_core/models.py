@@ -139,6 +139,7 @@ class GradingMsg(StreamMessage):
     queue_wait_ms: int = 0
     tokens: int = 0
     steps: int = 0
+    trace: list[dict[str, Any]] = []
 
 
 class DlqMsg(StreamMessage):

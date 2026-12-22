@@ -111,13 +111,17 @@ async def insert(conn: AsyncConnection, table: str, row: dict[str, Any]) -> None
 
 # USD per million tokens, from Anthropic's price list. The proxy prices each call
 # from the latest row for its model.
-MODEL_PRICES = [(MODEL, datetime(2025, 10, 15, tzinfo=UTC), 1.00, 5.00)]
+MODEL_PRICES = [
+    (MODEL, datetime(2025, 10, 15, tzinfo=UTC), 1.00, 5.00, 0.10, 1.25),
+    ("claude-sonnet-4-5", datetime(2025, 10, 15, tzinfo=UTC), 3.00, 15.00, 0.30, 3.75),
+    ("claude-opus-4-5", datetime(2025, 10, 15, tzinfo=UTC), 5.00, 25.00, 0.50, 6.25),
+]
 
 
 async def seed(conn: AsyncConnection, auth: AuthProvider) -> None:
     """The platform: model prices, the `orqen` tenant, its owner, two contestants and
     the problem catalog."""
-    for model, effective_from, input_price, output_price in MODEL_PRICES:
+    for model, effective_from, input_price, output_price, cache_read, cache_write in MODEL_PRICES:
         await insert(
             conn,
             "billing.model_prices",
@@ -126,6 +130,8 @@ async def seed(conn: AsyncConnection, auth: AuthProvider) -> None:
                 "effective_from": effective_from,
                 "input_usd_per_mtok": input_price,
                 "output_usd_per_mtok": output_price,
+                "cache_read_usd_per_mtok": cache_read,
+                "cache_write_usd_per_mtok": cache_write,
             },
         )
     tenant_id = await seed_tenant(
@@ -257,6 +263,8 @@ async def add_problem(
             "category": spec.category,
             "difficulty": spec.difficulty,
             "skills": list(spec.skills),
+            "kinds": list(spec.kinds),
+            "tools_spec": json.dumps(spec.tools_spec),
             "models_allowed": list(spec.models),
             "time_limit_ms": limits.time_limit_ms,
             "mem_limit_mb": limits.mem_limit_mb,

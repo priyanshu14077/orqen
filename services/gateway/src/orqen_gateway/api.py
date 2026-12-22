@@ -11,12 +11,13 @@ gateway adds no checks of its own beyond mapping database refusals to HTTP.
 Reads live in `reads.py`, the live event stream in `live.py`.
 """
 
+import ast
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -25,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from orqen_core import keys, streams
 from orqen_core.db import DbRole, tenant_tx
 from orqen_core.logging import get_logger
-from orqen_core.models import Mode, Role, SubmissionMsg, SubmissionStatus
+from orqen_core.models import Mode, Role, SubmissionKind, SubmissionMsg, SubmissionStatus
 from orqen_gateway.deps import NO_ACCOUNT, AsMember, Caller, Member, Tenant, refusal
 
 log = get_logger(__name__)
@@ -124,16 +125,57 @@ async def get_me(request: Request, caller: Caller, tenant_id: Tenant) -> MeOut:
 # ------------------------------------------------------------------- /v1/submissions
 
 
+def _validate_agent_code(source: str) -> None:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        raise ValueError(f"syntax error on line {exc.lineno}: {exc.msg}") from exc
+    solves = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "solve"
+    ]
+    if not solves:
+        raise ValueError("code must define a top-level solve(task, llm, tools) function")
+    fn = solves[-1]
+    pos_count = len(fn.args.posonlyargs) + len(fn.args.args)
+    if not fn.args.vararg and not (1 <= pos_count <= 3):
+        raise ValueError("solve() must accept 1 to 3 positional arguments")
+    required_kwonly = [
+        kw
+        for kw, default in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True)
+        if default is None
+    ]
+    if required_kwonly:
+        raise ValueError("solve() cannot require keyword-only arguments")
+
+
 class SubmissionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     problem_id: UUID
     mode: Mode = Mode.SUBMIT
-    kind: Literal["prompt"] = "prompt"  # code submissions need the sandbox (M3)
-    prompt: str = Field(min_length=1, max_length=20_000)
+    kind: SubmissionKind = SubmissionKind.PROMPT
+    prompt: str | None = Field(default=None, min_length=1, max_length=20_000)
+    code: str | None = Field(default=None, min_length=1, max_length=65_536)
     model: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=1)
     contest_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _check_payload_matches_kind(self) -> "SubmissionIn":
+        if self.kind is SubmissionKind.PROMPT:
+            if self.code is not None:
+                raise ValueError("code must not be provided when kind='prompt'")
+            if not self.prompt or not self.prompt.strip():
+                raise ValueError("prompt is required when kind='prompt'")
+        else:
+            if self.prompt is not None:
+                raise ValueError("prompt must not be provided when kind='code'")
+            if not self.code or not self.code.strip():
+                raise ValueError("code is required when kind='code'")
+            _validate_agent_code(self.code)
+        return self
 
 
 class SubmissionAccepted(BaseModel):
@@ -152,7 +194,9 @@ async def create_submission(
     engine: AsyncEngine = request.app.state.engine
     tenant_id, user_id = who.tenant_id, who.user_id
     trace_id: str = request.state.trace_id
-    payload: dict[str, Any] = {"prompt": body.prompt}
+    payload: dict[str, Any] = (
+        {"code": body.code} if body.kind is SubmissionKind.CODE else {"prompt": body.prompt}
+    )
     if body.model:
         payload["model"] = body.model
     if body.temperature is not None:
@@ -162,7 +206,7 @@ async def create_submission(
             problem = (
                 await c.execute(
                     text(
-                        "SELECT models_allowed, max_temperature FROM authoring.problems"
+                        "SELECT models_allowed, max_temperature, kinds FROM authoring.problems"
                         " WHERE id = :p"
                     ),
                     {"p": body.problem_id},
@@ -170,6 +214,12 @@ async def create_submission(
             ).first()
             if problem is None:
                 raise HTTPException(404, "problem not found")
+            if body.kind.value not in problem.kinds:
+                raise HTTPException(
+                    422,
+                    f"kind {body.kind.value!r} is not allowed on this problem; "
+                    f"pick one of {problem.kinds}",
+                )
             if body.model and body.model not in problem.models_allowed:
                 raise HTTPException(
                     422,
@@ -194,7 +244,7 @@ async def create_submission(
                     "u": user_id,
                     "p": body.problem_id,
                     "c": body.contest_id,
-                    "kind": body.kind,
+                    "kind": body.kind.value,
                     "mode": body.mode.value,
                     "payload": json.dumps(payload, ensure_ascii=False),
                     "idem": idempotency_key,

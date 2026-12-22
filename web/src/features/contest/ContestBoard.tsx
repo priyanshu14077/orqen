@@ -33,7 +33,7 @@ function duration(startsAt: string, endsAt: string): string {
  */
 export function ContestBoard({ contest, standings }: Props) {
   const router = useRouter();
-  const [offset] = useState(() => Date.parse(standings.server_now) - Date.now());
+  const serverNowMs = Date.parse(standings.server_now);
   const rows = useMemo(() => toRows(standings), [standings]);
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const previous = useRef(rows);
@@ -82,7 +82,7 @@ export function ContestBoard({ contest, standings }: Props) {
         <span className={styles.fill} />
         <Countdown
           endsAt={Date.parse(clock.at)}
-          serverOffsetMs={offset}
+          initialNowMs={serverNowMs}
           label={clock.label}
           finishedLabel="finished"
         />

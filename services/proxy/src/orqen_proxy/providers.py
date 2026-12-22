@@ -16,6 +16,8 @@ import re
 import uuid
 from typing import Any, Protocol
 
+import httpx
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -24,10 +26,19 @@ from orqen_core.runs import RunGrant
 from orqen_proxy.wire import MessagesRequest, MessagesResponse, MessagesUsage
 
 SLOW = re.compile(r"#fake:slow=(\d+(?:\.\d+)?)")
+ANTHROPIC_VERSION = "2023-06-01"
 
 
 class ProviderFailure(Exception):
     """The provider failed. The proxy answers 500 and the run is retried."""
+
+
+class ProviderRejected(Exception):
+    """The provider refused the request itself (bad model, payload, etc.)."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class Provider(Protocol):
@@ -79,3 +90,49 @@ class FakeProvider:
                 {"id": grant.test_case_id},
             )
             return found.scalar_one()
+
+
+def _anthropic_error(resp: httpx.Response) -> str:
+    try:
+        return str(resp.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return resp.text[:300] or f"HTTP {resp.status_code}"
+
+
+class AnthropicProvider:
+    """Forwards Messages API requests to Anthropic, keeping the real key in the proxy."""
+
+    def __init__(
+        self,
+        api_key: str,
+        client: httpx.AsyncClient,
+        base_url: str = "https://api.anthropic.com",
+    ) -> None:
+        self._url = f"{base_url.rstrip('/')}/v1/messages"
+        self._headers = {
+            "x-api-key": api_key,
+            "anthropic-version": ANTHROPIC_VERSION,
+            "content-type": "application/json",
+        }
+        self._client = client
+
+    async def create(self, req: MessagesRequest, grant: RunGrant) -> MessagesResponse:
+        del grant
+        payload = req.model_dump(exclude_none=True)
+        try:
+            resp = await self._client.post(self._url, json=payload, headers=self._headers)
+        except httpx.HTTPError as exc:
+            raise ProviderFailure(f"anthropic unreachable: {type(exc).__name__}") from exc
+
+        if resp.status_code == 200:
+            try:
+                return MessagesResponse.model_validate(resp.json())
+            except (ValueError, ValidationError) as exc:
+                raise ProviderFailure(f"anthropic returned invalid payload: {exc}") from exc
+
+        msg = _anthropic_error(resp)
+        if resp.status_code in (401, 403):
+            raise ProviderFailure("anthropic authentication failed")
+        if resp.status_code == 429 or resp.status_code >= 500:
+            raise ProviderFailure(f"anthropic {resp.status_code}: {msg}")
+        raise ProviderRejected(400, msg)

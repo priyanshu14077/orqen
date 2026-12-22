@@ -16,9 +16,9 @@ const DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
 /** What a category waits on before it can hold problems. */
 const COMING: Record<Category["grading"], string | null> = {
   deterministic: null,
-  tools: "needs tool calls",
+  tools: null,
   judge: "needs the LLM judge",
-  sandbox: "needs the sandbox",
+  sandbox: null,
 };
 
 type Props = { searchParams: Promise<{ category?: string; difficulty?: string }> };
@@ -142,7 +142,7 @@ export default async function ProblemsPage({ searchParams }: Props) {
           ? "No problems are open yet."
           : problems.length === 0
             ? "Nothing matches these filters."
-            : "Pick a problem, write a prompt, run the samples, then submit."}
+            : "Pick a problem, write a prompt or agent code, run the samples, then submit."}
       </div>
     </div>
   );

@@ -52,6 +52,8 @@ class ProblemSpec:
     models: tuple[str, ...] = (MODEL,)
     limits: Limits | None = None
     pass_threshold: float = 1.0
+    kinds: tuple[str, ...] = ("prompt", "code")
+    tools_spec: list[dict[str, Any]] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -66,7 +68,15 @@ class ProblemSpec:
 
 
 def _all() -> list[ProblemSpec]:
-    from scripts.catalog import classification, extraction, reasoning, safety, transformation
+    from scripts.catalog import (
+        classification,
+        code,
+        extraction,
+        reasoning,
+        safety,
+        tool_use,
+        transformation,
+    )
 
     return [
         *extraction.PROBLEMS,
@@ -74,6 +84,8 @@ def _all() -> list[ProblemSpec]:
         *transformation.PROBLEMS,
         *reasoning.PROBLEMS,
         *safety.PROBLEMS,
+        *tool_use.PROBLEMS,
+        *code.PROBLEMS,
     ]
 
 

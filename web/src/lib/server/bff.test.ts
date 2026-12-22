@@ -8,6 +8,8 @@ const ID = "89800682-c7a3-5229-a535-25d4eb0cdeab";
 describe("the /api/gw allow-list", () => {
   it("passes only listed method and path pairs", () => {
     expect(match("GET", `v1/submissions/${ID}/events`)?.stream).toBe(true);
+    expect(match("GET", `v1/submissions/${ID}/steps`)).toBeDefined();
+    expect(match("POST", `v1/submissions/${ID}/steps`)).toBeUndefined();
     expect(match("POST", "v1/submissions")).toBeDefined();
     expect(match("DELETE", "v1/submissions")).toBeUndefined();
     expect(match("GET", "v1/admin")).toBeUndefined();

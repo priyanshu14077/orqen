@@ -16,6 +16,7 @@ export const RULES: Rule[] = [
   { method: "GET", path: /^v1\/submissions$/, query: ["problem_id", "limit"] },
   { method: "POST", path: /^v1\/submissions$/, query: [] },
   { method: "GET", path: new RegExp(`^v1/submissions/${UUID}$`), query: [] },
+  { method: "GET", path: new RegExp(`^v1/submissions/${UUID}/steps$`), query: [] },
   // Eval-rule versions: the gateway refuses anyone but setters and admins.
   { method: "GET", path: new RegExp(`^v1/problems/${UUID}/rules$`), query: [] },
   { method: "POST", path: new RegExp(`^v1/problems/${UUID}/rules$`), query: [] },

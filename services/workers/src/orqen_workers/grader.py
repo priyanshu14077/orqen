@@ -34,6 +34,88 @@ from orqen_workers.executor import MAX_ATTEMPTS
 log = get_logger(__name__)
 
 
+STEP_KINDS = frozenset({"model_call", "tool_call", "program"})
+# Keep detail well below Postgres's 16,384-byte `octet_length(detail::text)` check
+# (jsonb::text adds spaces after colons/commas and sorts keys).
+MAX_STEP_DETAIL_BYTES = 12_288
+
+
+def _utf8_prefix(s: str, max_bytes: int) -> str:
+    encoded = s.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return s
+    return encoded[:max_bytes].decode("utf-8", errors="ignore") + "…"
+
+
+def cap_detail(detail: Any, limit_bytes: int = MAX_STEP_DETAIL_BYTES) -> str:
+    """Serialize `detail` as JSON, shrinking or truncating so `detail::text <= 16 KB`."""
+    obj: dict[str, Any] = detail if isinstance(detail, dict) else {"value": detail}
+    raw = json.dumps(obj, ensure_ascii=False)
+    if len(raw.encode("utf-8")) <= limit_bytes:
+        return raw
+
+    shrunk = {
+        k: (_utf8_prefix(v, 512) if isinstance(v, str) and len(v.encode("utf-8")) > 512 else v)
+        for k, v in obj.items()
+    }
+    raw_shrunk = json.dumps(shrunk, ensure_ascii=False)
+    if len(raw_shrunk.encode("utf-8")) <= limit_bytes:
+        return raw_shrunk
+
+    preview = _utf8_prefix(raw, max(limit_bytes - 256, 256))
+    fallback = json.dumps({"truncated": True, "preview": preview}, ensure_ascii=False)
+    while len(fallback.encode("utf-8")) > limit_bytes and preview:
+        preview = preview[: len(preview) // 2]
+        fallback = json.dumps({"truncated": True, "preview": preview}, ensure_ascii=False)
+    return fallback
+
+
+async def _insert_steps(c: AsyncConnection, msg: GradingMsg) -> None:
+    if not msg.trace:
+        return
+    rows: list[dict[str, Any]] = []
+    for i, step in enumerate(msg.trace, start=1):
+        kind = step.get("kind")
+        if kind not in STEP_KINDS:
+            continue
+        raw_name = step.get("tool_name")
+        if kind == "tool_call":
+            tool_name = str(raw_name).strip()[:64] if raw_name else "unknown"
+            if not tool_name:
+                tool_name = "unknown"
+        else:
+            tool_name = None
+        rows.append(
+            {
+                "s": msg.submission_id,
+                "tc": msg.test_case_id,
+                "t": msg.tenant_id,
+                "attempt": msg.attempt,
+                "seq": i,
+                "kind": kind,
+                "tool_name": tool_name,
+                "ok": bool(step.get("ok", False)),
+                "self_reported": bool(step.get("self_reported", False)),
+                "latency_ms": max(int(step.get("latency_ms", 0) or 0), 0),
+                "detail": cap_detail(step.get("detail") or {}),
+            }
+        )
+    if not rows:
+        return
+    await c.execute(
+        text(
+            """
+            INSERT INTO judging.test_steps (submission_id, test_case_id, tenant_id,
+                attempt, seq, kind, tool_name, ok, self_reported, latency_ms, detail)
+            VALUES (:s, :tc, :t, :attempt, :seq, :kind, :tool_name, :ok,
+                :self_reported, :latency_ms, CAST(:detail AS jsonb))
+            ON CONFLICT (submission_id, test_case_id, attempt, seq) DO NOTHING
+            """
+        ),
+        rows,
+    )
+
+
 def detail(result: Grade, error: str | None) -> str:
     """A one-line, judge-authored note for the log. Never quotes the output, because
     hidden-test outputs are secret."""
@@ -109,6 +191,7 @@ class Grader:
                     },
                 )
             ).first()
+            await _insert_steps(c, msg)
 
         if inserted:
             remaining = await self.redis.decr(keys.sub_remaining(msg.tenant_id, msg.submission_id))

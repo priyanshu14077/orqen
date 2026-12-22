@@ -519,6 +519,7 @@ version = "0.0.0"
 source = { editable = "services/proxy" }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "orqen-core" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -526,6 +527,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "orqen-core", editable = "packages/core" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]

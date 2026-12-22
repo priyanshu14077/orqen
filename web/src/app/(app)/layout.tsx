@@ -17,7 +17,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { key: "judge", label: "judge", href: "/submissions", match: "^/(s/|submissions)" },
     { key: "contests", label: "contests", href: "/contests", match: "^/(contests|c/)" },
   ];
-  if (me.role === "admin") {
+  if (me.role === "admin" || me.role === "setter") {
     tabs.push({ key: "admin", label: "admin", href: "/admin/rules", match: "^/admin" });
   }
   return (

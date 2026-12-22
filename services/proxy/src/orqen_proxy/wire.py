@@ -34,17 +34,23 @@ class MessagesRequest(BaseModel):
 
 
 class MessagesUsage(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     input_tokens: int
     output_tokens: int
+    cache_creation_input_tokens: int = 0
+    cache_read_input_tokens: int = 0
 
 
 class MessagesResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     id: str
     type: Literal["message"] = "message"
     role: Literal["assistant"] = "assistant"
     model: str
     content: list[dict[str, Any]]
-    stop_reason: Literal["end_turn", "tool_use", "max_tokens", "stop_sequence"]
+    stop_reason: str
     stop_sequence: str | None = None
     usage: MessagesUsage
 
