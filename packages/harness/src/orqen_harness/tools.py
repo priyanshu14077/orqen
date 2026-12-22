@@ -265,6 +265,21 @@ def invoke(spec: ToolSpec, raw_input: dict[str, Any]) -> Any:
     return tool.handler(args, config)
 
 
+def timeout_for(name: str) -> float:
+    """Timeout in seconds for a registered tool, defaulting to 2.0s."""
+    tool = REGISTRY.get(name)
+    return tool.timeout_s if tool is not None else 2.0
+
+
+def single_input_field(spec: ToolSpec) -> str | None:
+    """Return the sole input property name when a tool accepts a single argument."""
+    props = spec.input_schema.get("properties")
+    if isinstance(props, dict) and len(props) == 1:
+        key = next(iter(props))
+        return key if isinstance(key, str) else None
+    return None
+
+
 def _first(exc: ValidationError) -> str:
     err = exc.errors()[0]
     where = ".".join(str(p) for p in err["loc"]) or "input"
