@@ -13,8 +13,12 @@ key. For each call the proxy:
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated
+from uuid import UUID
 
+import httpx
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -28,25 +32,59 @@ from orqen_core.logging import configure_logging, get_logger
 from orqen_core.models import LlmPurpose
 from orqen_core.runs import RunGrant
 from orqen_core.settings import get_settings
-from orqen_proxy.providers import FakeProvider, Provider, ProviderFailure
+from orqen_proxy.providers import (
+    AnthropicProvider,
+    FakeProvider,
+    Provider,
+    ProviderFailure,
+    ProviderRejected,
+)
+from orqen_proxy.ratelimit import ProviderRateLimiter
 from orqen_proxy.wire import MessagesRequest, MessagesUsage, error_body
 
 log = get_logger(__name__)
+ANTHROPIC_TIMEOUT_S = 120.0
+
+
+@dataclass(frozen=True)
+class CreditState:
+    allowed: bool
+    reason: str = ""
+    subscription_id: UUID | None = None
+    period_start: datetime | None = None
+    period_end: datetime | None = None
+    credit_usd: float = 0.0
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
     configure_logging("proxy", level=settings.log_level, json=settings.log_json)
-    if settings.provider != "fake":
-        raise RuntimeError(f"provider {settings.provider!r} is not built yet; use 'fake'")
     app.state.engine = make_engine(settings.database_url)
     app.state.redis = Redis.from_url(settings.redis_url)
-    app.state.provider = FakeProvider(app.state.engine)
+    http_client: httpx.AsyncClient | None = None
+    if settings.provider == "fake":
+        app.state.provider = FakeProvider(app.state.engine)
+        app.state.limiter = ProviderRateLimiter(app.state.redis, "fake", rpm=0)
+    elif settings.provider == "anthropic":
+        key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else ""
+        if not key:
+            raise RuntimeError("ORQEN_ANTHROPIC_API_KEY must be set when ORQEN_PROVIDER=anthropic")
+        http_client = httpx.AsyncClient(timeout=ANTHROPIC_TIMEOUT_S)
+        app.state.provider = AnthropicProvider(
+            key, http_client, base_url=settings.anthropic_base_url
+        )
+        app.state.limiter = ProviderRateLimiter(
+            app.state.redis, "anthropic", rpm=settings.provider_rpm
+        )
+    else:
+        raise RuntimeError(f"unknown provider {settings.provider!r}")
     log.info("proxy.started", provider=settings.provider)
     try:
         yield
     finally:
+        if http_client is not None:
+            await http_client.aclose()
         await app.state.redis.aclose()
         await app.state.engine.dispose()
 
@@ -55,11 +93,90 @@ def refuse(status: int, kind: str, message: str) -> JSONResponse:
     return JSONResponse(error_body(kind, message), status_code=status)
 
 
+async def check_credit(engine: AsyncEngine, grant: RunGrant) -> CreditState:
+    """Verify the user has available credit in the current billing period."""
+    async with tenant_tx(engine, grant.tenant_id, DbRole.WORKER) as c:
+        row = (
+            await c.execute(
+                text(
+                    """
+                    SELECT m.role,
+                           s.id AS subscription_id,
+                           s.current_period_start,
+                           s.current_period_end,
+                           p.credit_usd,
+                           up.spent_usd
+                    FROM identity.memberships m
+                    LEFT JOIN billing.subscriptions s
+                      ON s.tenant_id = m.tenant_id
+                     AND s.user_id = m.user_id
+                     AND s.status IN ('trialing', 'active', 'past_due')
+                     AND s.current_period_end > now()
+                    LEFT JOIN billing.plans p ON p.id = s.plan_id
+                    LEFT JOIN billing.usage_periods up
+                      ON up.subscription_id = s.id
+                     AND up.period_start = s.current_period_start
+                    WHERE m.tenant_id = :t AND m.user_id = :u
+                    ORDER BY s.created_at DESC NULLS LAST
+                    LIMIT 1
+                    """
+                ),
+                {"t": grant.tenant_id, "u": grant.user_id},
+            )
+        ).first()
+        if row is None:
+            return CreditState(allowed=False, reason="no active account")
+        if row.role in ("admin", "setter"):
+            return CreditState(allowed=True)
+        if row.subscription_id is None:
+            return CreditState(allowed=False, reason="no active subscription")
+        credit_usd = float(row.credit_usd)
+        if row.spent_usd is None:
+            await c.execute(
+                text(
+                    """
+                    INSERT INTO billing.usage_periods
+                        (tenant_id, subscription_id, user_id, period_start, period_end,
+                         credit_usd)
+                    VALUES (:t, :sub, :u, :ps, :pe, :credit)
+                    ON CONFLICT (subscription_id, period_start) DO NOTHING
+                    """
+                ),
+                {
+                    "t": grant.tenant_id,
+                    "sub": row.subscription_id,
+                    "u": grant.user_id,
+                    "ps": row.current_period_start,
+                    "pe": row.current_period_end,
+                    "credit": credit_usd,
+                },
+            )
+        elif float(row.spent_usd) >= credit_usd or credit_usd <= 0:
+            return CreditState(allowed=False, reason="plan credit limit reached")
+        return CreditState(
+            allowed=True,
+            subscription_id=row.subscription_id,
+            period_start=row.current_period_start,
+            period_end=row.current_period_end,
+            credit_usd=credit_usd,
+        )
+
+
 async def record_usage(
-    engine: AsyncEngine, grant: RunGrant, model: str, usage: MessagesUsage, latency_ms: int
+    engine: AsyncEngine,
+    grant: RunGrant,
+    model: str,
+    usage: MessagesUsage,
+    latency_ms: int,
+    credit: CreditState | None = None,
 ) -> float:
-    """Write one `ops.llm_usage` row, priced from the latest `billing.model_prices` row
-    for the model. A model with no price costs 0 and is logged."""
+    """Write one `ops.llm_usage` row and accumulate spend in `billing.usage_periods`."""
+    total_tokens = (
+        usage.input_tokens
+        + usage.output_tokens
+        + usage.cache_creation_input_tokens
+        + usage.cache_read_input_tokens
+    )
     async with tenant_tx(engine, grant.tenant_id, DbRole.WORKER) as c:
         found = await c.execute(
             text(
@@ -68,7 +185,12 @@ async def record_usage(
                     purpose, model, input_tokens, output_tokens, latency_ms, cost_usd)
                 SELECT :t, :s, :tc, :u, :purpose, :model, :inp, :out, :lat,
                     coalesce((
-                        SELECT (:inp * input_usd_per_mtok + :out * output_usd_per_mtok) / 1e6
+                        SELECT (
+                            :inp * input_usd_per_mtok
+                            + :out * output_usd_per_mtok
+                            + :cw * coalesce(cache_write_usd_per_mtok, 0)
+                            + :cr * coalesce(cache_read_usd_per_mtok, 0)
+                        ) / 1e6
                         FROM billing.model_prices
                         WHERE model = :model AND effective_from <= now()
                         ORDER BY effective_from DESC LIMIT 1
@@ -85,10 +207,37 @@ async def record_usage(
                 "model": model,
                 "inp": usage.input_tokens,
                 "out": usage.output_tokens,
+                "cw": usage.cache_creation_input_tokens,
+                "cr": usage.cache_read_input_tokens,
                 "lat": latency_ms,
             },
         )
         cost = float(found.scalar_one())
+        if credit is not None and credit.subscription_id is not None:
+            await c.execute(
+                text(
+                    """
+                    INSERT INTO billing.usage_periods
+                        (tenant_id, subscription_id, user_id, period_start, period_end,
+                         credit_usd, spent_usd, tokens)
+                    VALUES (:t, :sub, :u, :ps, :pe, :credit, :cost, :tokens)
+                    ON CONFLICT (subscription_id, period_start) DO UPDATE
+                    SET spent_usd = billing.usage_periods.spent_usd + EXCLUDED.spent_usd,
+                        tokens = billing.usage_periods.tokens + EXCLUDED.tokens,
+                        updated_at = now()
+                    """
+                ),
+                {
+                    "t": grant.tenant_id,
+                    "sub": credit.subscription_id,
+                    "u": grant.user_id,
+                    "ps": credit.period_start,
+                    "pe": credit.period_end,
+                    "credit": credit.credit_usd,
+                    "cost": cost,
+                    "tokens": total_tokens,
+                },
+            )
     if cost == 0:
         log.warning("proxy.model_unpriced", model=model)
     return cost
@@ -124,12 +273,20 @@ def create_app() -> FastAPI:
             )
         if grant.remaining_tokens == 0:
             return refuse(402, "budget_exceeded", "the run's token budget is spent")
+        credit = await check_credit(request.app.state.engine, grant)
+        if not credit.allowed:
+            return refuse(402, "budget_exceeded", credit.reason)
+        limiter: ProviderRateLimiter = request.app.state.limiter
+        if not await limiter.allow():
+            return refuse(429, "rate_limit_error", "provider rate limit reached; retry shortly")
         req.max_tokens = min(req.max_tokens, grant.max_output_tokens, grant.remaining_tokens)
 
         provider: Provider = request.app.state.provider
         started = time.monotonic()
         try:
             resp = await provider.create(req, grant)
+        except ProviderRejected as exc:
+            return refuse(exc.status_code, "invalid_request_error", str(exc))
         except ProviderFailure as exc:
             log.warning("proxy.provider_failed", error=str(exc))
             return refuse(500, "api_error", str(exc))
@@ -138,7 +295,7 @@ def create_app() -> FastAPI:
         spent = resp.usage.input_tokens + resp.usage.output_tokens
         await runs.spend(redis, x_api_key or "", spent)
         cost = await record_usage(
-            request.app.state.engine, grant, req.model, resp.usage, latency_ms
+            request.app.state.engine, grant, req.model, resp.usage, latency_ms, credit
         )
         log.info(
             "proxy.call",
