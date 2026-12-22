@@ -14,6 +14,7 @@ export type Problem = S["Problem"];
 export type Standing = S["Standing"];
 export type SubmissionRow = S["SubmissionRow"];
 export type Snapshot = S["Snapshot"];
+export type TestStep = S["TestStep"];
 export type SubmissionAccepted = S["SubmissionAccepted"];
 export type SubmissionIn = S["SubmissionIn"];
 export type ContestSummary = S["ContestSummary"];

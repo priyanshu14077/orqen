@@ -140,6 +140,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/submissions/{submission_id}/steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Submission Steps
+         * @description Recorded steps for sample tests of the caller's submission.
+         *
+         *     Reads from `judging.sample_test_steps`, whose security-barrier definition limits
+         *     details to sample tests on the caller's own submissions; hidden test details are
+         *     never returned.
+         */
+        get: operations["get_submission_steps_v1_submissions__submission_id__steps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contests": {
         parameters: {
             query?: never;
@@ -611,6 +635,11 @@ export interface components {
             pass_mark: number;
             /** Samples */
             samples: components["schemas"]["SampleTest"][];
+            /**
+             * Tools
+             * @default []
+             */
+            tools: components["schemas"]["ToolView"][];
         };
         /** ProblemSummary */
         ProblemSummary: {
@@ -721,6 +750,8 @@ export interface components {
             problem_id: string;
             /** Problem Title */
             problem_title: string;
+            /** @default prompt */
+            kind: components["schemas"]["SubmissionKind"];
             mode: components["schemas"]["Mode"];
             status: components["schemas"]["SubmissionStatus"];
             /** Score */
@@ -738,6 +769,11 @@ export interface components {
             model: string | null;
             /** Prompt Chars */
             prompt_chars: number;
+            /**
+             * Code Chars
+             * @default 0
+             */
+            code_chars: number;
             /** Total Tokens */
             total_tokens: number;
             /** Seq */
@@ -845,14 +881,12 @@ export interface components {
             problem_id: string;
             /** @default submit */
             mode: components["schemas"]["Mode"];
-            /**
-             * Kind
-             * @default prompt
-             * @constant
-             */
-            kind: "prompt";
+            /** @default prompt */
+            kind: components["schemas"]["SubmissionKind"];
             /** Prompt */
-            prompt: string;
+            prompt?: string | null;
+            /** Code */
+            code?: string | null;
             /** Model */
             model?: string | null;
             /** Temperature */
@@ -860,6 +894,11 @@ export interface components {
             /** Contest Id */
             contest_id?: string | null;
         };
+        /**
+         * SubmissionKind
+         * @enum {string}
+         */
+        SubmissionKind: "prompt" | "code";
         /** SubmissionRow */
         SubmissionRow: {
             /**
@@ -874,6 +913,8 @@ export interface components {
             problem_id: string;
             /** Problem Title */
             problem_title: string;
+            /** @default prompt */
+            kind: components["schemas"]["SubmissionKind"];
             mode: components["schemas"]["Mode"];
             status: components["schemas"]["SubmissionStatus"];
             /** Score */
@@ -891,6 +932,41 @@ export interface components {
          * @enum {string}
          */
         SubmissionStatus: "WAITING" | "QUEUED" | "EXPANDING" | "RUNNING" | "AGGREGATING" | "COMPLETED" | "FAILED" | "TIMED_OUT";
+        /** TestStep */
+        TestStep: {
+            /** Test */
+            test: number;
+            /**
+             * Test Case Id
+             * Format: uuid
+             */
+            test_case_id: string;
+            /** Attempt */
+            attempt: number;
+            /** Seq */
+            seq: number;
+            /** Kind */
+            kind: string;
+            /** Tool Name */
+            tool_name: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Self Reported */
+            self_reported: boolean;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+        };
+        /** ToolView */
+        ToolView: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1198,6 +1274,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_submission_steps_v1_submissions__submission_id__steps_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestStep"][];
                 };
             };
             /** @description Validation Error */
