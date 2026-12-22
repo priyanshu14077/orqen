@@ -1,5 +1,11 @@
 @import "../styles/tokens.css";
 @import "../styles/themes/studio-dusk.css";
+@import "../styles/themes/paper-lantern.css";
+@import "../styles/themes/deep-sea.css";
+@import "../styles/themes/neon-grid.css";
+@import "../styles/themes/moss-shrine.css";
+@import "../styles/themes/arctic.css";
+@import "../styles/themes/ember-forge.css";
 
 *,
 *::before,

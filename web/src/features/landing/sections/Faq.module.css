@@ -41,7 +41,8 @@
   display: none;
 }
 .q:hover {
-  color: #ffffff;
+  /* Brighter than --fg-bright: white on dark themes, black on light ones. */
+  color: light-dark(#000000, #ffffff);
 }
 .n {
   color: var(--fg-faint);

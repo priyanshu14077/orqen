@@ -22,7 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
   return (
     <div className={styles.shell}>
-      <ThemeDecor />
+      <ThemeDecor initial={theme} />
       <a href="#main" className="sr-only">
         skip to content
       </a>

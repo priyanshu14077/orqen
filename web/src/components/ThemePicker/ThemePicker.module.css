@@ -1,0 +1,167 @@
+.picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  background: none;
+  border: none;
+  color: var(--fg-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.trigger:hover,
+.trigger[aria-expanded="true"] {
+  color: var(--fg-bright);
+}
+.trigger:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+}
+.caret {
+  font-size: var(--text-xs);
+  color: var(--fg-dim);
+}
+
+/* Background colour with two accent dots. */
+.swatch {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.swatch > span {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+}
+.swatch[data-size="lg"] {
+  width: 34px;
+  height: 26px;
+  gap: 3px;
+  border-radius: 4px;
+}
+.swatch[data-size="lg"] > span {
+  width: 7px;
+  height: 7px;
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  z-index: 20;
+  width: min(380px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+  animation: fade var(--dur) var(--ease-out);
+}
+
+.search {
+  margin: 8px;
+  padding: 6px 8px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-line);
+  color: var(--fg-bright);
+  outline: none;
+}
+.search::placeholder {
+  color: var(--fg-mute);
+}
+.search:focus {
+  border-color: var(--accent);
+}
+
+.list {
+  margin: 0;
+  padding: 0 0 6px;
+  list-style: none;
+  max-height: min(60vh, 440px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 10px;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+}
+.option[data-active] {
+  background: var(--hover);
+  border-left-color: var(--accent);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.name {
+  color: var(--fg-bright);
+  font-weight: 700;
+}
+.tag,
+.check {
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  color: var(--fg-dim);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.check {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.description {
+  color: var(--fg);
+}
+.assets {
+  color: var(--fg-mute);
+  font-size: var(--text-sm);
+}
+
+.empty {
+  margin: 0;
+  padding: 4px 12px 12px;
+  color: var(--fg-mute);
+}
+
+/* On a phone the top bar is crowded: pin the list under the bar, full width. */
+@media (max-width: 560px) {
+  .triggerLabel {
+    display: none;
+  }
+  .popover {
+    position: fixed;
+    top: calc(var(--bar-h) + 6px);
+    left: 8px;
+    right: 8px;
+    width: auto;
+  }
+  .list {
+    max-height: calc(100vh - var(--bar-h) - 90px);
+  }
+}

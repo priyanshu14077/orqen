@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Theme } from "@/lib/theme";
 
 import { Handle } from "../Handle/Handle";
-import { ThemeToggle } from "../ThemeToggle/ThemeToggle";
+import { ThemePicker } from "../ThemePicker/ThemePicker";
 import styles from "./TopBar.module.css";
 
 /** `match` is a RegExp source string: props from server components must be serializable. */
@@ -67,7 +67,7 @@ export function TopBar({ tabs, handle, plan, theme }: Props) {
       </nav>
       <span className={styles.fill} />
       <div className={styles.right}>
-        <ThemeToggle initial={theme} />
+        <ThemePicker initial={theme} />
         {plan && <span className={styles.plan}>{plan.replace("_", " ")}</span>}
         <Handle handle={handle} />
         <form action="/auth/logout" method="post">
