@@ -24,6 +24,7 @@ export function SegmentedToggle<T extends string>({
 }: Props<T>) {
   const move = (dir: 1 | -1) => {
     const enabled = options.filter((o) => !o.disabled);
+    if (enabled.length === 0) return;
     const i = enabled.findIndex((o) => o.value === value);
     onChange(enabled[(i + dir + enabled.length) % enabled.length].value);
   };

@@ -98,17 +98,18 @@ export function LogRow({ event, expanded, onToggle, calls, live = false }: Props
           <span className={styles.note}>{event.detail}</span>
         </span>
       </button>
-      {expanded && expandable && sample && <TraceList calls={calls ?? []} live={live} steps={event.steps} />}
+      {expanded && expandable && sample && <TraceList calls={calls} live={live} steps={event.steps} />}
       {expanded && expandable && !sample && <RedactedTrace test={event.test} steps={event.steps} />}
     </div>
   );
 }
 
-/** A sample test's tool calls. M1 problems have no tools, so this may list none. */
-export function TraceList({ calls, live, steps }: { calls: ToolCall[]; live: boolean; steps: number }) {
+/** A sample test's recorded steps (model calls, tool calls, or program stdout). */
+export function TraceList({ calls, live, steps }: { calls?: ToolCall[]; live: boolean; steps: number }) {
+  const list = calls ?? [];
   return (
     <div className={styles.expand}>
-      {calls.map((c) => (
+      {list.map((c) => (
         <div key={c.step} className={styles.call}>
           <span className={styles.callN}>{String(c.step).padStart(2, "0")}</span>
           <span className={styles.callT}>+{(c.tMs / 1000).toFixed(1)}s</span>
@@ -119,9 +120,10 @@ export function TraceList({ calls, live, steps }: { calls: ToolCall[]; live: boo
           <span className={`${styles.right} ${styles.callT}`}>{(c.tokens / 1000).toFixed(1)}k</span>
         </div>
       ))}
-      {calls.length === 0 && !live && (
+      {calls === undefined && !live && <div className={styles.redactNote}>loading trace…</div>}
+      {calls !== undefined && list.length === 0 && !live && (
         <div className={styles.redactNote}>
-          {steps} model {steps === 1 ? "call" : "calls"} · no tool calls on this problem
+          {steps} {steps === 1 ? "step" : "steps"} · no step details recorded
         </div>
       )}
       {live && (
