@@ -74,4 +74,17 @@ describe("judgeReducer", () => {
     );
     expect(summarize(s)).toMatchObject({ passed: 1, done: 2, retries: 1 });
   });
+
+  it("resyncs cleanly back to a refreshed snapshot", () => {
+    const s0 = fromSnapshot(snapshot([status(1, "EXPANDING")]));
+    const gapped = judgeReducer(s0, { type: "events", events: [test(3, 1, "PASS")] });
+    expect(gapped.resync).toBe(true);
+    const synced = judgeReducer(gapped, {
+      type: "snapshot",
+      snapshot: snapshot([status(1, "EXPANDING"), status(2, "RUNNING", 2), test(3, 1, "PASS")], "RUNNING"),
+    });
+    expect(synced.resync).toBe(false);
+    expect(synced.seq).toBe(3);
+    expect(synced.status).toBe("RUNNING");
+  });
 });

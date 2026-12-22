@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 
 import type { JudgeEvent, Snapshot } from "@/lib/api/types";
 
@@ -11,11 +11,11 @@ const EVENT_TYPES = ["meta", "status", "test", "completed"] as const;
 /**
  * Snapshot first, then the event stream from its `seq` (docs/frontend §4.1).
  * Events are buffered and applied once per animation frame. A gap in `seq` refetches
- * the snapshot; later events then apply on top of it. EventSource reconnects by itself
- * after a network drop, sending Last-Event-ID so nothing is replayed twice.
+ * the snapshot and reopens the stream from the refreshed `seq`.
  */
 export function useSubmissionStream(initial: Snapshot) {
   const [state, dispatch] = useReducer(judgeReducer, initial, fromSnapshot);
+  const [streamGen, setStreamGen] = useState(0);
   const seqRef = useRef(state.seq);
   useEffect(() => {
     seqRef.current = state.seq;
@@ -40,10 +40,20 @@ export function useSubmissionStream(initial: Snapshot) {
       );
       for (const type of EVENT_TYPES) {
         source.addEventListener(type, (msg) => {
-          const event = JSON.parse((msg as MessageEvent<string>).data) as JudgeEvent;
+          let event: JudgeEvent;
+          try {
+            event = JSON.parse((msg as MessageEvent<string>).data) as JudgeEvent;
+          } catch {
+            return;
+          }
           buffer.push(event);
+          if (event.type === "completed") {
+            if (frame) cancelAnimationFrame(frame);
+            flush();
+            source?.close();
+            return;
+          }
           if (!frame) frame = requestAnimationFrame(flush);
-          if (event.type === "completed") source?.close();
         });
       }
     };
@@ -52,16 +62,19 @@ export function useSubmissionStream(initial: Snapshot) {
       source?.close();
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [initial.submission_id, done]);
+  }, [initial.submission_id, done, streamGen]);
 
-  // Gap recovery: refetch the snapshot; the effect above reconnects from its seq.
+  // Gap recovery: refetch the snapshot and reopen the stream from its seq.
   useEffect(() => {
     if (!state.resync) return;
     let cancelled = false;
     fetch(`/api/gw/v1/submissions/${initial.submission_id}`, { cache: "no-store" })
       .then((r) => (r.ok ? (r.json() as Promise<Snapshot>) : null))
       .then((snap) => {
-        if (snap && !cancelled) dispatch({ type: "snapshot", snapshot: snap });
+        if (snap && !cancelled) {
+          dispatch({ type: "snapshot", snapshot: snap });
+          setStreamGen((g) => g + 1);
+        }
       })
       .catch(() => undefined);
     return () => {
