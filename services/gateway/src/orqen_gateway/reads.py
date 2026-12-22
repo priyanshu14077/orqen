@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy import text
 
-from orqen_core.models import Difficulty, Grading, Mode, SubmissionStatus
+from orqen_core.models import Difficulty, Grading, Mode, SubmissionKind, SubmissionStatus
 from orqen_gateway.deps import AsMember
 from orqen_gateway.live import stored_events
 
@@ -64,10 +64,36 @@ class SampleTest(BaseModel):
     expected: Any
 
 
+class ToolView(BaseModel):
+    name: str
+    description: str
+
+
+TOOL_DESCRIPTIONS = {
+    "calculator": "Evaluate an arithmetic expression exactly and return its result.",
+    "lookup": "Look up a key in this problem's reference table and return its value.",
+}
+
+
+def public_tools(tools_spec: Any) -> list[ToolView]:
+    """Return each problem tool's name and description, stripping any private `config`."""
+    if not isinstance(tools_spec, list):
+        return []
+    out: list[ToolView] = []
+    for entry in tools_spec:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            continue
+        name = entry["name"]
+        desc = entry.get("description") or TOOL_DESCRIPTIONS.get(name, "")
+        out.append(ToolView(name=name, description=str(desc)))
+    return out
+
+
 class Problem(ProblemSummary):
     statement_md: str
     pass_mark: float
     samples: list[SampleTest]
+    tools: list[ToolView] = []
 
 
 class Standing(BaseModel):
@@ -82,6 +108,7 @@ class SubmissionRow(BaseModel):
     submission_id: UUID
     problem_id: UUID
     problem_title: str
+    kind: SubmissionKind = SubmissionKind.PROMPT
     mode: Mode
     status: SubmissionStatus
     score: float | None
@@ -93,9 +120,23 @@ class Snapshot(SubmissionRow):
     problem_slug: str
     model: str | None
     prompt_chars: int
+    code_chars: int = 0
     total_tokens: int
     seq: int
     events: list[dict[str, Any]]
+
+
+class TestStep(BaseModel):
+    test: int
+    test_case_id: UUID
+    attempt: int
+    seq: int
+    kind: str
+    tool_name: str | None
+    ok: bool
+    self_reported: bool
+    latency_ms: int
+    detail: dict[str, Any]
 
 
 PROBLEM_COLUMNS = """
@@ -191,7 +232,7 @@ async def get_problem(request: Request, problem_id: UUID, who: AsMember) -> Prob
         row = (
             await c.execute(
                 text(
-                    f"SELECT {PROBLEM_COLUMNS}, p.statement_md, p.pass_mark"
+                    f"SELECT {PROBLEM_COLUMNS}, p.statement_md, p.pass_mark, p.tools_spec"
                     " FROM authoring.problems p WHERE p.id = :id"
                 ),
                 {"id": problem_id, "me": who.user_id},
@@ -215,6 +256,7 @@ async def get_problem(request: Request, problem_id: UUID, who: AsMember) -> Prob
         samples=[
             SampleTest(ordinal=s.ordinal, input=s.input, expected=s.expected) for s in samples
         ],
+        tools=public_tools(row.tools_spec),
     )
 
 
@@ -254,8 +296,8 @@ async def problem_leaderboard(
 
 
 SUBMISSION_COLUMNS = """
-    s.id, s.problem_id, p.title AS problem_title, p.slug AS problem_slug, s.mode, s.status,
-    s.score, s.total_tests, s.created_at, s.total_tokens, s.payload
+    s.id, s.problem_id, p.title AS problem_title, p.slug AS problem_slug, s.kind, s.mode,
+    s.status, s.score, s.total_tests, s.created_at, s.completed_at, s.total_tokens, s.payload
 """
 
 
@@ -264,6 +306,7 @@ def submission_row(r: Any) -> dict[str, Any]:
         "submission_id": r.id,
         "problem_id": r.problem_id,
         "problem_title": r.problem_title,
+        "kind": SubmissionKind(r.kind),
         "mode": Mode(r.mode),
         "status": SubmissionStatus(r.status),
         "score": float(r.score) if r.score is not None else None,
@@ -349,13 +392,79 @@ async def get_submission(request: Request, submission_id: UUID, who: AsMember) -
                 }
                 for i, t in enumerate(results, start=1)
             ]
+            if r.status == SubmissionStatus.COMPLETED.value and r.score is not None:
+                events.append(
+                    {
+                        "seq": len(events) + 1,
+                        "ts": (r.completed_at or r.created_at).isoformat(),
+                        "type": "completed",
+                        "submission_id": str(submission_id),
+                        "status": SubmissionStatus.COMPLETED.value,
+                        "score": float(r.score),
+                        "passed": sum(1 for t in results if t.verdict == "PASS"),
+                        "total": r.total_tests or len(results),
+                        "tokens": r.total_tokens,
+                    }
+                )
     payload = r.payload or {}
     return Snapshot(
         **submission_row(r),
         problem_slug=r.problem_slug,
         model=payload.get("model"),
         prompt_chars=len(payload.get("prompt", "")),
+        code_chars=len(payload.get("code", "")),
         total_tokens=r.total_tokens,
         seq=max((int(e["seq"]) for e in events), default=0),
         events=events,
     )
+
+
+@router.get("/submissions/{submission_id}/steps")
+async def get_submission_steps(
+    request: Request, submission_id: UUID, who: AsMember
+) -> list[TestStep]:
+    """Recorded steps for sample tests of the caller's submission.
+
+    Reads from `judging.sample_test_steps`, whose security-barrier definition limits
+    details to sample tests on the caller's own submissions; hidden test details are
+    never returned.
+    """
+    async with who.tx(request.app.state.engine) as c:
+        visible = (
+            await c.execute(
+                text("SELECT 1 FROM judging.submissions WHERE id = :id"),
+                {"id": submission_id},
+            )
+        ).first()
+        if visible is None:
+            raise HTTPException(404, "submission not found")
+        rows = (
+            await c.execute(
+                text(
+                    """
+                    SELECT tc.ordinal, st.test_case_id, st.attempt, st.seq, st.kind,
+                           st.tool_name, st.ok, st.self_reported, st.latency_ms, st.detail
+                    FROM judging.sample_test_steps st
+                    JOIN authoring.test_cases tc ON tc.id = st.test_case_id
+                    WHERE st.submission_id = :id
+                    ORDER BY tc.ordinal, st.attempt, st.seq
+                    """
+                ),
+                {"id": submission_id},
+            )
+        ).all()
+    return [
+        TestStep(
+            test=r.ordinal,
+            test_case_id=r.test_case_id,
+            attempt=r.attempt,
+            seq=r.seq,
+            kind=r.kind,
+            tool_name=r.tool_name,
+            ok=r.ok,
+            self_reported=r.self_reported,
+            latency_ms=r.latency_ms,
+            detail=r.detail if isinstance(r.detail, dict) else {},
+        )
+        for r in rows
+    ]
